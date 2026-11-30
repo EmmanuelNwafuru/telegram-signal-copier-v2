@@ -1,33 +1,32 @@
 """
-reconcile.py — Reconciliador: journal del bot + historial MT5 → ledger de verdad.
+reconcile.py — Reconciler: bot journal + MT5 history → truth ledger.
 
-PROBLEMA QUE RESUELVE
-─────────────────────
-El bot tiene DOS realidades:
-  • Lo que el bot CREE que paso  → data/trade_events.jsonl (el journal)
-  • Lo que paso DE VERDAD        → MT5 (el broker, historial inmutable)
+PROBLEM IT SOLVES
+─────────────────
+The bot has TWO realities:
+  • What the bot THINKS happened  → data/trade_events.jsonl (the journal)
+  • What ACTUALLY happened        → MT5 (the broker, immutable history)
 
-El journal es el "diario del bot" y es falible: pierde posiciones en los
-resyncs, registra P&L incompleto, corrompe timestamps. Auditorias reales
-(15-may 2026) encontraron el journal descuadrado $12.56 en una semana.
+The journal is the bot's "diary" and is fallible: it loses positions on
+resyncs, records incomplete P&L, corrupts timestamps. Real audits
+(15-May 2026) found the journal off by $12.56 in one week.
 
-Este script construye `data/ledger.jsonl` — UNA fila por trade, con la
-VERDAD verificada contra MT5. El ledger:
-  • Saca TODAS las posiciones de MT5 por patron de comment (no por lo
-    que el bot creia tener) → captura Market B perdidos, etc.
-  • P&L real de cada deal (profit + swap + commission + fee).
-  • Marca discrepancias journal vs MT5.
-  • Es IDEMPOTENTE y REGENERABLE: se reconstruye entero desde cero en
-    cualquier momento. Ningun bug del bot puede perder datos — MT5 es
-    inmutable.
+This script builds `data/ledger.jsonl` — ONE row per trade, with the
+TRUTH verified against MT5. The ledger:
+  • Pulls ALL positions from MT5 by comment pattern (not by what
+    the bot thought it had) → captures lost Market B, etc.
+  • Real P&L per deal (profit + swap + commission + fee).
+  • Flags journal vs MT5 discrepancies.
+  • Is IDEMPOTENT and REGENERABLE: it can be fully rebuilt from scratch at
+    any time. No bot bug can lose data — MT5 is immutable.
 
-USO
-───
-  python reconcile.py                  # reconcilia todo, escribe ledger.jsonl
-  python reconcile.py --since 2026-05-01   # solo desde una fecha
-  python reconcile.py --quiet          # sin resumen por consola
+USAGE
+─────
+  python reconcile.py                  # reconcile everything, write ledger.jsonl
+  python reconcile.py --since 2026-05-01   # only from a date
+  python reconcile.py --quiet          # no console summary
 
-El watcher lo ejecuta al cerrar cada sesion. Tambien se puede correr a mano.
+The watcher runs it at session close. It can also be run manually.
 """
 
 import json
@@ -53,25 +52,25 @@ DATA_DIR = Path(__file__).parent / "data"
 JOURNAL_FILE = DATA_DIR / "trade_events.jsonl"
 LEDGER_FILE = DATA_DIR / "ledger.jsonl"
 
-# Tolerancia (USD) para considerar que journal y MT5 "cuadran".
+# Tolerance (USD) for considering the journal and MT5 to "match".
 RECONCILE_TOLERANCE_USD = 0.50
 
 
-# ─── Parsing de comments MT5 ───────────────────────────────────────────────────
+# ─── Parsing MT5 comments ──────────────────────────────────────────────────────
 
 # c1_19569 / c2_12497 / c2_12497_B / c2_12497_B1..B4 / c2_12015_rescue /
-# DCA_c1_19569_4593.5. El message_id de Telegram tiene >=4 digitos.
-# Exigir \d{4,} descarta comments basura de pruebas viejas (c2_55, c2_57...).
-# Sufijo _B = doble market legacy; _B1.._B4 = legs del modo scale_out.
+# DCA_c1_19569_4593.5. The Telegram message_id has >=4 digits.
+# Require \d{4,} to discard old test-noise comments (c2_55, c2_57...).
+# Suffix _B = legacy double market; _B1.._B4 = scale_out mode legs.
 _RX_SIG = re.compile(r"^(DCA_)?c([12])_(\d{4,})(_B\d*|_rescue)?")
-# DCA formato VIEJO (abril 2026): "DCA_4572.0" — sin sig_id. Estos DCAs se
-# asocian al market del mismo magic abierto justo antes (proximidad temporal),
-# misma heuristica que executor.list_open_positions_grouped.
+# OLD DCA format (April 2026): "DCA_4572.0" — no sig_id. These DCAs were
+# associated with the same-magic market opened just before (temporal proximity),
+# same heuristic as executor.list_open_positions_grouped.
 _RX_DCA_OLD = re.compile(r"^DCA_[\d.]+$")
 
 
 def parse_sig_role(comment: str):
-    """Del comment de un deal devuelve (sig_id, role).
+    """From a deal's comment, returns (sig_id, role).
 
     role: market_a | market_b | scale_out_leg | rescue | dca | None.
     """
@@ -79,12 +78,12 @@ def parse_sig_role(comment: str):
     if not m:
         return None, None
     sig_id = f"canal{m.group(2)}_{m.group(3)}"
-    if m.group(1):                       # prefijo "DCA_"
+    if m.group(1):                       # "DCA_" prefix
         return sig_id, "dca"
     suf = m.group(4)
-    if suf == "_B":                      # doble market legacy (Pos B)
+    if suf == "_B":                      # legacy double market (Pos B)
         return sig_id, "market_b"
-    if suf and suf.startswith("_B"):     # _B1.._B4 → leg del modo scale_out
+    if suf and suf.startswith("_B"):     # _B1.._B4 → scale_out mode leg
         return sig_id, "scale_out_leg"
     if suf == "_rescue":
         return sig_id, "rescue"
@@ -92,7 +91,7 @@ def parse_sig_role(comment: str):
 
 
 def close_reason_from_comment(comment: str) -> str:
-    """Clasifica el motivo de cierre por el comment del deal de salida."""
+    """Classifies the close reason from the exit deal's comment."""
     c = (comment or "").lower()
     if c.startswith("[sl"):
         return "sl"
@@ -205,16 +204,16 @@ def _with_forensic_position_history(positions: list[dict],
     return out
 
 
-# ─── Carga del journal ─────────────────────────────────────────────────────────
+# ─── Journal loading ───────────────────────────────────────────────────────────
 
 def _attach_bot_version(index: dict, sessions: list[dict]):
-    """Asocia cada signal con la sesión del bot que estaba corriendo al
-    recibirla. Para cada sig en el index, busca el `session_started` cuyo
+    """Associates each signal with the bot session that was running when it
+    was received. For each sig in the index, finds the `session_started` whose
     `started_utc <= signal_dt_utc < next_session_started`. Mutate-in-place:
-    pone `d["bot_version"] = {...}` cuando hay match.
+    sets `d["bot_version"] = {...}` when there is a match.
 
-    Permite slice de métricas por versión del código: 'tras el deploy X
-    mejoró Y%'. Si no hay sesiones (journal viejo), no-op.
+    Enables slicing metrics by code version: 'after deploy X,
+    Y% improved'. If there are no sessions (old journal), no-op.
     """
     if not sessions:
         return
@@ -223,7 +222,7 @@ def _attach_bot_version(index: dict, sessions: list[dict]):
         sig_ts = d.get("signal_dt_utc") or ""
         if not sig_ts:
             continue
-        # Última sesión iniciada en o antes del momento del signal.
+        # Last session started at or before the signal time.
         match = None
         for s in sessions_sorted:
             if (s.get("started_utc") or "") <= sig_ts:
@@ -240,27 +239,27 @@ def _attach_bot_version(index: dict, sessions: list[dict]):
 
 
 def load_journal_index(path: Path) -> dict:
-    """Indexa el journal por sig_id. Devuelve {sig_id: {...campos...}}.
+    """Indexes the journal by sig_id. Returns {sig_id: {...fields...}}.
 
-    Extrae lo necesario para reconciliar: metadata de la senal, niveles,
-    tp_hits, signal_closed, anomalias categorizadas, entry_quality del
-    layered_decision, market_context al entrar, y bot_version de la
-    sesion que corria.
+    Extracts what is needed to reconcile: signal metadata, levels,
+    tp_hits, signal_closed, categorized anomalies, entry_quality from
+    layered_decision, market_context at entry, and bot_version of the
+    running session.
     """
     index = {}
-    sessions = []  # session_started events (sig='bot'): para _attach_bot_version
+    sessions = []  # session_started events (sig='bot'): for _attach_bot_version
     if not path.exists():
         return index
 
-    # T6: eventos clave que entran al `timeline` de cada trade.
+    # T6: key events that go into each trade's `timeline`.
     # Batch C adds: time_stop_notified + edits/deletes + scale_out legs.
-    # Sin estos faltaba contexto operacional importante en el ledger.
+    # Without these, important operational context was missing from the ledger.
     _TIMELINE_EVS = {
         "signal_received", "market_filled", "range_arrived", "tp_hit",
         "signal_closed", "naked_signal_detected", "mt5_action_failed",
         "canal1_parser_incomplete", "canal1_text_processed_but_naked",
         "anomaly",
-        # Batch C — eventos operacionales que cuentan la historia del trade
+        # Batch C — operational events that tell the trade's story
         "time_stop_notified",
         "channel_msg_deleted",
         "canal1_text_edited",
@@ -284,8 +283,8 @@ def load_journal_index(path: Path) -> dict:
             e = json.loads(line)
         except json.JSONDecodeError:
             continue
-        # session_started va fuera del filtro de sigs canal (sig='bot').
-        # Lo recogemos aparte para luego asociarlo a cada signal por tiempo.
+        # session_started is outside the channel sig filter (sig='bot').
+        # We collect it separately to later associate it with each signal by time.
         if e.get("ev") == "session_started":
             sessions.append({
                 "started_utc": e.get("started_utc"),
@@ -312,23 +311,23 @@ def load_journal_index(path: Path) -> dict:
             "journal_total_pl": None,
             "has_signal_closed": False,
             "n_resyncs": 0,
-            # Conteo de posiciones que el JOURNAL dice que tuvo la senal.
-            # Sirve para detectar cuando MT5 (por comment) identifica menos
-            # → senal vieja con DCAs de formato viejo no reconciliables.
+            # Count of positions the JOURNAL says the signal had.
+            # Used to detect when MT5 (by comment) identifies fewer
+            # → old signal with old-format DCAs not reconcilable.
             "n_market_filled": 0,
             "n_market_b_filled": 0,
             "n_dca_filled": 0,
             "n_scale_out_legs": 0,
-            # ── T5: enriquecimiento del expediente por trade ──
-            "anomalies": [],          # rollup de ev='anomaly' por sig
-            "entry_quality": None,    # del layered_decision
-            "market_context": None,   # del market_context event
+            # ── T5: per-trade dossier enrichment ──
+            "anomalies": [],          # rollup of ev='anomaly' by sig
+            "entry_quality": None,    # from layered_decision
+            "market_context": None,   # from market_context event
             "bot_version": None,      # via _attach_bot_version
-            # ── T6: expediente completo (signal, gestión, cronología) ──
-            "signal_text": None,      # raw_text del signal_received (canal2)
-                                      # o text_preview del canal1_text_processing
-            "management": [],         # cada mgmt_msg con clasificación + applied
-            "timeline": [],           # hitos clave del trade
+            # ── T6: full dossier (signal, management, chronology) ──
+            "signal_text": None,      # raw_text from signal_received (canal2)
+                                      # or text_preview from canal1_text_processing
+            "management": [],         # each mgmt_msg with classification + applied
+            "timeline": [],           # key trade milestones
             "ticket_level_history": {},
             "strategy_snapshot": None,
             "order_lifecycle": [],
@@ -337,8 +336,8 @@ def load_journal_index(path: Path) -> dict:
         if ev == "signal_received":
             d["direction"] = e.get("direction")
             d["signal_dt_utc"] = e.get("ts")
-            # T6: signal_text — canal2 trae raw_text; canal1 lo rellena
-            # más abajo desde canal1_text_processing (fallback).
+            # T6: signal_text — canal2 provides raw_text; canal1 fills it
+            # below from canal1_text_processing (fallback).
             if e.get("raw_text") and not d.get("signal_text"):
                 d["signal_text"] = e.get("raw_text")
         elif ev == "market_filled":
@@ -369,14 +368,14 @@ def load_journal_index(path: Path) -> dict:
             d["journal_total_pl"] = e.get("total_pl")
         elif ev == "signal_resync_from_mt5":
             d["n_resyncs"] += 1
-        # ── T5: capa de anomalías + contexto al entrar ──
+        # ── T5: anomaly layer + context at entry ──
         elif ev == "anomaly":
             d["anomalies"].append({
                 "ts": e.get("ts"),
                 "category": e.get("category"),
                 "severity": e.get("severity"),
                 "detail": e.get("detail"),
-                # ctx adicional (ticket, retcode, …) preservado tal cual
+                # additional ctx (ticket, retcode, …) preserved as-is
                 **{k: v for k, v in e.items()
                    if k not in ("ts", "sig", "ev", "category", "severity",
                                 "detail")},
@@ -395,10 +394,10 @@ def load_journal_index(path: Path) -> dict:
                 "recent_5m_range": e.get("recent_5m_range"),
                 "current_price_at_signal": e.get("current_price_at_signal"),
             }
-        # ── T6: expediente completo por trade ──
+        # ── T6: complete dossier per trade ──
         elif ev == "canal1_text_processing":
-            # Fallback de signal_text para canal1 (cuyo signal_received
-            # no trae raw_text — solo trigger/sticker_id).
+            # signal_text fallback for canal1 (whose signal_received
+            # does not carry raw_text — only trigger/sticker_id).
             if not d.get("signal_text"):
                 d["signal_text"] = e.get("text_preview")
         elif ev == "mgmt_msg":
@@ -412,9 +411,9 @@ def load_journal_index(path: Path) -> dict:
                                 if e.get("ambiguous_notified") else None),
             })
 
-        # T6: timeline — eventos clave del trade (OUT del elif chain,
-        # se aplica a TODO evento que matchee, incluyendo los ya manejados
-        # por las ramas anteriores).
+        # T6: timeline — key trade events (OUTSIDE the elif chain,
+        # applied to EVERY matching event, including ones already handled
+        # by earlier branches).
         if ev == "strategy_snapshot":
             d["strategy_snapshot"] = {
                 k: v for k, v in e.items()
@@ -436,43 +435,43 @@ def load_journal_index(path: Path) -> dict:
         if ev in _TIMELINE_EVS:
             d["timeline"].append({"ts": e.get("ts"), "event": ev})
 
-    # Asocia cada sig con la sesion (session_started) que estaba corriendo
-    # al recibirlo → cada fila del ledger lleva su bot_version.
+    # Associates each sig with the session (session_started) that was running
+    # when it was received → each ledger row carries its bot_version.
     _attach_bot_version(index, sessions)
 
-    # Solo devolvemos sig_ids que tuvieron signal_received — son senales
-    # REALES que el bot intento operar. Los demas sig_ids del journal son
-    # mensajes de gestion, msg_dropped, handler_entry de no-senales, etc.
+    # Only return sig_ids that had signal_received — these are REAL signals
+    # the bot attempted to trade. The other journal sig_ids are
+    # management messages, msg_dropped, handler_entry of non-signals, etc.
     return {s: d for s, d in index.items() if d.get("signal_dt_utc")}
 
 
-# ─── Carga de posiciones MT5 ───────────────────────────────────────────────────
+# ─── Load MT5 positions ────────────────────────────────────────────────────────
 
 def _fetch_deals_synced(t_from: datetime, t_to: datetime,
                         expected_sigs: set | None, *, quiet: bool = False):
-    """history_deals_get esperando a que el terminal MT5 acabe el sync.
+    """history_deals_get, waiting for the MT5 terminal to finish syncing.
 
-    PROBLEMA (bug observado 2026-05-18)
+    PROBLEM (bug observed 2026-05-18)
     ───────────────────────────────────
-    Tras mt5.initialize() el terminal sigue bajando del servidor el
-    historial reciente de forma ASINCRONA. history_deals_get consultado de
-    inmediato devuelve un historial INCOMPLETO: faltan los deals de hoy y
-    sus senales se reconcilian como 'no_position' → ledger erroneo. Ese dia
-    el watcher reconcilio las 20 senales de la sesion como sin posicion;
-    re-ejecutar reconcile (con MT5 ya sincronizado) lo arreglo.
+    After mt5.initialize() the terminal keeps downloading the recent
+    history from the server ASYNCHRONOUSLY. Calling history_deals_get
+    immediately returns an INCOMPLETE history: today's deals are missing and
+    its signals are reconciled as 'no_position' → erroneous ledger. That day
+    the watcher reconciled the session's 20 signals as having no position;
+    re-running reconcile (with MT5 already synced) fixed it.
 
-    SOLUCION
+    SOLUTION
     ────────
-    Se reintenta history_deals_get hasta que se cumplen DOS condiciones:
-      1. Oraculo — todas las senales que el JOURNAL dice que rellenaron
-         posicion recientemente aparecen ya en el historial. El journal es
-         un fichero local, siempre actualizado; MT5 es el lado que llega
-         tarde. Si el journal conoce un fill que MT5 no, falta sync.
-      2. Estabilidad — el conteo de deals no crece entre dos lecturas
-         (cubre el caso raro de un deal de cierre aun en vuelo, sin
-         oraculo si no hay senales recientes que esperar).
-    Si se agotan los reintentos se reconcilia con lo que haya y se avisa
-    fuerte: mejor un ledger con aviso que un ledger silenciosamente falso.
+    history_deals_get is retried until TWO conditions are met:
+      1. Oracle — all signals the JOURNAL says recently filled a
+         position already appear in the history. The journal is a local
+         file, always up to date; MT5 is the side that arrives late.
+         If the journal knows a fill MT5 does not, sync is missing.
+      2. Stability — deal count does not grow between two reads
+         (covers the rare case of a close deal still in flight, with no
+         oracle if there are no recent signals to expect).
+    If retries are exhausted, reconcile with whatever is available and warn
+    loudly: better a ledger with a warning than a silently false ledger.
     """
     RETRIES, PAUSE = 12, 2.5
     expected = expected_sigs or set()
@@ -485,7 +484,7 @@ def _fetch_deals_synced(t_from: datetime, t_to: datetime,
         stable = prev_count is not None and len(deals) == prev_count
         if not missing and stable:
             if not quiet and attempt >= 2:
-                print(f"  MT5: historial sincronizado tras "
+                print(f"  MT5: history synced after "
                       f"~{attempt * PAUSE:.0f}s ({len(deals)} deals)")
             return deals
         prev_count = len(deals)
@@ -494,52 +493,51 @@ def _fetch_deals_synced(t_from: datetime, t_to: datetime,
     if not quiet:
         still = expected - {parse_sig_role(d.comment)[0] for d in deals}
         still.discard(None)
-        extra = (f"; {len(still)} senal(es) del journal sin aparecer en MT5"
+        extra = (f"; {len(still)} journal signal(s) not appearing in MT5"
                  if still else "")
-        print(f"  ⚠ MT5: sync NO confirmado tras {RETRIES * PAUSE:.0f}s — "
-              f"se reconcilia con {len(deals)} deals disponibles{extra}")
+        print(f"  ⚠ MT5: sync NOT confirmed after {RETRIES * PAUSE:.0f}s — "
+              f"reconciling with {len(deals)} available deals{extra}")
     return deals
 
 
 def load_mt5_positions(t_from: datetime, t_to: datetime,
                        expected_sigs: set | None = None, *,
                        quiet: bool = False) -> dict:
-    """Agrupa el historial de deals MT5 por sig_id.
+    """Groups MT5 deal history by sig_id.
 
-    Devuelve {sig_id: [position_dict, ...]} donde cada position_dict tiene
-    el P&L real (profit+swap+commission+fee) y metadata de apertura/cierre.
+    Returns {sig_id: [position_dict, ...]} where each position_dict has
+    real P&L (profit+swap+commission+fee) and open/close metadata.
 
-    Una "posicion" = todos los deals que comparten position_id (apertura
-    DEAL_ENTRY_IN entry=0 + cierre DEAL_ENTRY_OUT entry=1, o bien
-    DEAL_ENTRY_OUT_BY entry=3 cuando se cierra "by" una posicion opuesta).
+    A "position" = all deals sharing position_id (open
+    DEAL_ENTRY_IN entry=0 + close DEAL_ENTRY_OUT entry=1, or
+    DEAL_ENTRY_OUT_BY entry=3 when closed "by" an opposite position).
 
-    `expected_sigs`: sig_ids que el journal dice que rellenaron posicion
-    recientemente. Si se pasa, se espera a que el terminal MT5 termine de
-    sincronizar el historial antes de fiarse de el (ver _fetch_deals_synced).
+    `expected_sigs`: sig_ids the journal says recently filled a position.
+    If provided, waits for the MT5 terminal to finish syncing history
+    before trusting it (see _fetch_deals_synced).
     """
     deals = _fetch_deals_synced(t_from, t_to, expected_sigs, quiet=quiet)
 
-    # ── Tripwire de tipos de deal ──────────────────────────────────────
-    # El bug de entry=3 se colo porque el codigo asumia "cierre = entry==1"
-    # y NADIE comprobaba si MT5 devolvia otros tipos. Aqui se verifica que
-    # todo deal sea de un tipo que esta funcion maneja explicitamente:
-    #   0 = DEAL_ENTRY_IN     (apertura)
-    #   1 = DEAL_ENTRY_OUT    (cierre normal)
-    #   3 = DEAL_ENTRY_OUT_BY (cierre "by" una posicion opuesta)
-    # Si aparece otro (2 = INOUT/reverse, o lo que sea), se AVISA fuerte:
-    # el P&L de esas posiciones no seria fiable y habria que ampliar este
-    # codigo. Asi un caso nuevo nunca vuelve a perderse en silencio.
+    # ── Deal type tripwire ─────────────────────────────────────────────
+    # The entry=3 bug slipped in because code assumed "close = entry==1"
+    # and NOBODY checked whether MT5 returned other types. Here we verify
+    # every deal is a type this function handles explicitly:
+    #   0 = DEAL_ENTRY_IN     (open)
+    #   1 = DEAL_ENTRY_OUT    (normal close)
+    #   3 = DEAL_ENTRY_OUT_BY (close "by" an opposite position)
+    # If another appears (2 = INOUT/reverse, or anything else), WARN loudly:
+    # P&L for those positions would not be reliable and this code must be extended.
+    # That way a new case never gets silently lost again.
     _HANDLED_ENTRIES = {0, 1, 3}
     _unknown = sorted({d.entry for d in deals} - _HANDLED_ENTRIES)
     if _unknown:
         print(f"\n{'!' * 70}\n"
-              f"!! RECONCILIADOR: MT5 devolvio deals con entry {_unknown} "
-              f"NO manejados.\n"
-              f"!! El P&L de esas posiciones NO es fiable. "
-              f"Ampliar load_mt5_positions().\n"
+              f"!! RECONCILER: MT5 returned deals with unhandled entry {_unknown}.\n"
+              f"!! P&L for those positions is NOT reliable. "
+              f"Extend load_mt5_positions().\n"
               f"{'!' * 70}\n")
 
-    # Agrupar deals por position_id
+    # Group deals by position_id
     by_pos = defaultdict(list)
     for d in deals:
         by_pos[d.position_id].append(d)
@@ -549,18 +547,18 @@ def load_mt5_positions(t_from: datetime, t_to: datetime,
     for pos_id, dl in by_pos.items():
         dl_sorted = sorted(dl, key=lambda d: d.time_msc)
         open_deal = next((d for d in dl_sorted if d.entry == 0), None)
-        # Cierre = entry=1 (DEAL_ENTRY_OUT, cierre normal) o entry=3
-        # (DEAL_ENTRY_OUT_BY, cierre "by" una posicion opuesta — hedging).
-        # Sin el 3 las posiciones cerradas por close-by se tratarian como
-        # abiertas y su P&L no entraria en pnl_real_mt5.
+        # Close = entry=1 (DEAL_ENTRY_OUT, normal close) or entry=3
+        # (DEAL_ENTRY_OUT_BY, close "by" an opposite position — hedging).
+        # Without 3, positions closed by close-by would be treated as
+        # open and their P&L would not enter pnl_real_mt5.
         close_deal = next((d for d in dl_sorted if d.entry in (1, 3)), None)
 
-        # Identificar sig_id y role: el deal de apertura lleva el comment util.
-        # SOLO por comment con sig_id explicito — NO heuristica de proximidad.
-        # Los DCAs de formato viejo ("DCA_4572.0", sin sig_id) NO se pueden
-        # asociar de forma fiable: el dato no existe en MT5. reconcile_signal
-        # detecta esos casos comparando con el conteo del journal y marca la
-        # fila como no-reconciliable-al-100% en vez de adivinar.
+        # Identify sig_id and role: the open deal carries the useful comment.
+        # ONLY by comment with explicit sig_id — NO proximity heuristic.
+        # Old-format DCAs ("DCA_4572.0", without sig_id) CANNOT be
+        # reliably associated: the data does not exist in MT5. reconcile_signal
+        # detects those cases by comparing with journal count and marks the
+        # row as not-100%-reconcilable instead of guessing.
         sig_id = role = None
         for d in dl_sorted:
             s, r = parse_sig_role(d.comment)
@@ -568,9 +566,9 @@ def load_mt5_positions(t_from: datetime, t_to: datetime,
                 sig_id, role = s, r
                 break
         if not sig_id:
-            continue  # posicion sin sig_id identificable — se ignora
+            continue  # position without identifiable sig_id — ignored
 
-        # P&L neto = profit + swap + commission + fee de TODOS los deals
+        # Net P&L = profit + swap + commission + fee of ALL deals
         pnl_net = sum(d.profit + d.swap + d.commission + getattr(d, "fee", 0.0)
                       for d in dl_sorted)
 
@@ -589,9 +587,9 @@ def load_mt5_positions(t_from: datetime, t_to: datetime,
             "is_closed": close_deal is not None,
             "pnl_net": round(pnl_net, 2),
             "volume": open_deal.volume if open_deal else None,
-            # T6: cronología por leg — v1 mínima (vacíos). La reconstrucción
-            # detallada desde events sl_by_ticket queda como follow-up: el
-            # campo está aquí ya para que consumidores cuenten con la forma.
+            # T6: per-leg chronology — minimal v1 (empty). Detailed
+            # reconstruction from sl_by_ticket events is a follow-up: the
+            # field is here already so consumers can rely on its shape.
             "sl_history": [],
             "tp_history": [],
         })
@@ -599,36 +597,36 @@ def load_mt5_positions(t_from: datetime, t_to: datetime,
     return dict(result)
 
 
-# ─── Reconciliacion de una senal ──────────────────────────────────────────────
+# ─── Reconcile a signal ────────────────────────────────────────────────────────
 
 def reconcile_signal(sig_id: str, journal: dict | None,
                      mt5_positions: list | None) -> dict:
-    """Produce una fila del ledger cruzando journal y MT5 para una senal."""
+    """Produces one ledger row by cross-checking journal and MT5 for a signal."""
     journal = journal or {}
     mt5_positions = mt5_positions or []
 
     flags = []
 
-    # ── Estado de las posiciones ──
+    # ── Position status ──
     n_pos = len(mt5_positions)
     n_closed = sum(1 for p in mt5_positions if p["is_closed"])
     n_open = n_pos - n_closed
 
     if n_pos == 0:
-        status = "no_position"   # senal recibida pero nunca abrio en MT5
+        status = "no_position"   # signal received but never opened in MT5
     elif n_open == 0:
         status = "closed"
     elif n_closed == 0:
         status = "open"
     else:
-        status = "partial"      # algunas cerradas, otras abiertas
+        status = "partial"      # some closed, others open
 
-    # ── ¿MT5 capturo TODAS las posiciones que el journal registro? ──
-    # Si MT5 identifica MENOS posiciones que las que el journal conto, el
-    # pnl_real_mt5 es PARCIAL — no es la verdad completa. Causas posibles:
-    #   • senal vieja con DCAs de formato viejo ("DCA_4572.0" sin sig_id)
-    #   • una leg del scale_out que no llego a MT5 o con comment corrupto
-    # Se marca y NO se usa para cuadrar la contabilidad.
+    # ── Did MT5 capture ALL positions the journal recorded? ──
+    # If MT5 identifies FEWER positions than the journal counted, the
+    # pnl_real_mt5 is PARTIAL — not the complete truth. Possible causes:
+    #   • old signal with old-format DCAs ("DCA_4572.0" without sig_id)
+    #   • a scale_out leg that never reached MT5 or had a corrupted comment
+    # Flagged and NOT used to balance accounting.
     n_pos_journal = (journal.get("n_market_filled", 0)
                      + journal.get("n_market_b_filled", 0)
                      + journal.get("n_dca_filled", 0)
@@ -637,22 +635,22 @@ def reconcile_signal(sig_id: str, journal: dict | None,
     if n_pos_journal > 0 and n_pos < n_pos_journal:
         pnl_mt5_complete = False
         flags.append(f"PNL_PARCIAL_mt5_identifico_{n_pos}_de_{n_pos_journal}_pos"
-                      f" (posiciones del journal no halladas en MT5)")
+                      f" (journal positions not found in MT5)")
 
-    # ── P&L: verdad (MT5) vs lo que el bot creyo ──
+    # ── P&L: truth (MT5) vs what the bot believed ──
     pnl_real = round(sum(p["pnl_net"] for p in mt5_positions if p["is_closed"]), 2)
     pnl_journal = journal.get("journal_total_pl")
 
     pnl_discrepancy = None
     reconciled_ok = None
-    # Solo evaluamos discrepancia si el P&L de MT5 es COMPLETO (fiable).
+    # Only evaluate discrepancy if MT5 P&L is COMPLETE (reliable).
     if pnl_journal is not None and status == "closed" and pnl_mt5_complete:
         pnl_discrepancy = round(pnl_real - pnl_journal, 2)
         reconciled_ok = abs(pnl_discrepancy) < RECONCILE_TOLERANCE_USD
         if not reconciled_ok:
             flags.append(f"PNL_DISCREPANCY_{pnl_discrepancy:+.2f}")
 
-    # ── Deteccion de anomalias ──
+    # ── Anomaly detection ──
     if journal and not journal.get("has_signal_closed") and status == "closed":
         flags.append("HUERFANO_journal_sin_signal_closed")
     if journal and journal.get("has_signal_closed") and status == "open":
@@ -661,14 +659,14 @@ def reconcile_signal(sig_id: str, journal: dict | None,
         flags.append("posicion_MT5_sin_senal_en_journal")
     if journal.get("n_resyncs", 0) > 0:
         flags.append(f"vivio_{journal['n_resyncs']}_resync(s)")
-    # Market B perdido: SOLO es anomalia si el JOURNAL registro un
-    # market_b_filled pero MT5 no lo encuentra. Las senales anteriores al
-    # doble market (14-may) no tienen Market B y eso es normal — no flag.
+    # Lost Market B: ONLY an anomaly if the JOURNAL recorded a
+    # market_b_filled but MT5 cannot find it. Signals before double market
+    # (14-May) do not have Market B and that is normal — no flag.
     roles = {p["role"] for p in mt5_positions}
     if journal.get("n_market_b_filled", 0) > 0 and "market_b" not in roles:
         flags.append("MARKET_B_PERDIDO_journal_lo_registro_MT5_no")
 
-    # ── TP maximo tocado (del journal tp_hit) ──
+    # ── Highest TP touched (from journal tp_hit) ──
     tp_hits = journal.get("tp_hit_indices") or set()
     max_tp_touched = max(tp_hits) if tp_hits else None
 
@@ -707,27 +705,27 @@ def reconcile_signal(sig_id: str, journal: dict | None,
         "close_dt_utc": close_dt,
         "duration_min": duration_min,
         "status": status,
-        # Posiciones reales de MT5
+        # Real MT5 positions
         "n_positions": n_pos,
         "n_closed": n_closed,
         "n_open": n_open,
         "positions": positions_for_ledger,
-        # P&L: verdad vs diario
+        # P&L: truth vs journal
         "pnl_real_mt5": pnl_real,
         "pnl_journal": pnl_journal,
         "pnl_discrepancy": pnl_discrepancy,
         "reconciled_ok": reconciled_ok,
-        "pnl_mt5_complete": pnl_mt5_complete,   # False = DCAs viejos sin asociar
+        "pnl_mt5_complete": pnl_mt5_complete,   # False = old DCAs not associated
         "n_positions_journal": n_pos_journal,
-        # Niveles
+        # Levels
         "range": journal.get("range"),
         "tps": journal.get("tps"),
         "sl": journal.get("sl"),
         "max_tp_idx_touched": max_tp_touched,
-        # Estado del journal
+        # Journal state
         "journal_tag": journal.get("journal_tag"),
         "journal_has_signal_closed": journal.get("has_signal_closed", False),
-        # Anomalias detectadas (legacy flags + capa estructurada T5)
+        # Detected anomalies (legacy flags + structured T5 layer)
         "flags": flags,
         "anomalies": anomalies,
         "health": health_verdict(anomalies),
@@ -737,7 +735,7 @@ def reconcile_signal(sig_id: str, journal: dict | None,
         "bot_version": journal.get("bot_version"),
         "strategy_snapshot": journal.get("strategy_snapshot"),
         "order_lifecycle": journal.get("order_lifecycle", []),
-        # Expediente completo por trade (T6)
+        # Complete dossier per trade (T6)
         "signal_text": journal.get("signal_text"),
         "management": journal.get("management", []),
         "timeline": journal.get("timeline", []),
@@ -745,7 +743,7 @@ def reconcile_signal(sig_id: str, journal: dict | None,
     }
 
 
-# ─── Orquestacion ─────────────────────────────────────────────────────────────
+# ─── Orchestration ────────────────────────────────────────────────────────────
 
 def main():
     quiet = "--quiet" in sys.argv
@@ -756,15 +754,15 @@ def main():
 
     if not quiet:
         print("=" * 70)
-        print("  RECONCILIADOR — journal del bot + MT5 → ledger de verdad")
+        print("  RECONCILER — bot journal + MT5 → truth ledger")
         print("=" * 70)
 
-    # 1. Cargar journal
+    # 1. Load journal
     journal_index = load_journal_index(JOURNAL_FILE)
     if not quiet:
-        print(f"\nJournal: {len(journal_index)} senales indexadas")
+        print(f"\nJournal: {len(journal_index)} signals indexed")
 
-    # 2. Rango de fechas para MT5: desde el primer evento del journal
+    # 2. Date range for MT5: from the first journal event
     if since:
         t_from = datetime.fromisoformat(since).replace(tzinfo=timezone.utc)
     else:
@@ -778,10 +776,10 @@ def main():
             t_from = datetime.now(timezone.utc) - timedelta(days=30)
     t_to = datetime.now(timezone.utc) + timedelta(hours=2)
 
-    # Senales que el journal dice que rellenaron posicion en las ultimas 48h.
-    # Son las unicas sujetas a la race de sincronizacion del historial MT5:
-    # los deals mas viejos ya estan en la cache local del terminal. El
-    # sync-wait de load_mt5_positions espera a que TODAS aparezcan en MT5.
+    # Signals the journal says filled a position in the last 48h.
+    # These are the only ones subject to MT5 history sync race:
+    # older deals are already in the terminal's local cache. The
+    # sync-wait in load_mt5_positions waits for ALL of them to appear in MT5.
     _recent = (datetime.now(timezone.utc) - timedelta(days=2)).strftime("%Y-%m-%d")
     expected_sigs = {
         sid for sid, d in journal_index.items()
@@ -790,10 +788,10 @@ def main():
              + d.get("n_dca_filled", 0) + d.get("n_scale_out_legs", 0)) > 0
     }
     if not quiet and expected_sigs:
-        print(f"Senales recientes con posicion (journal): {len(expected_sigs)} "
-              f"→ se esperara el sync de MT5 antes de reconciliar")
+        print(f"Recent signals with position (journal): {len(expected_sigs)} "
+              f"→ will wait for MT5 sync before reconciling")
 
-    # 3. Cargar MT5
+    # 3. Load MT5
     if not mt5.initialize():
         print(f"ERROR MT5 init: {mt5.last_error()}")
         sys.exit(1)
@@ -804,15 +802,15 @@ def main():
         mt5.shutdown()
     if not quiet:
         n_pos_total = sum(len(v) for v in mt5_positions.values())
-        print(f"MT5: {len(mt5_positions)} senales con posiciones "
-              f"({n_pos_total} posiciones, desde {t_from.date()})")
+        print(f"MT5: {len(mt5_positions)} signals with positions "
+              f"({n_pos_total} positions, since {t_from.date()})")
 
-    # 4. Reconciliar.
-    # El ledger refleja lo que el bot OPERO conscientemente → su base son
-    # las senales del JOURNAL. Para cada una se cruza con MT5.
-    # Las posiciones MT5 cuyo sig_id NO esta en el journal se reportan
-    # aparte (pueden ser huerfanos reales del bot o ruido de pruebas
-    # viejas) — no ensucian el ledger salvo que tengan formato plausible.
+    # 4. Reconcile.
+    # The ledger reflects what the bot consciously OPERATED → its base is
+    # the JOURNAL signals. Each is cross-checked against MT5.
+    # MT5 positions whose sig_id is NOT in the journal are reported
+    # separately (they may be real bot orphans or old test noise)
+    # — they do not pollute the ledger unless they have a plausible format.
     journal_sigs = set(journal_index)
     mt5_sigs = set(mt5_positions)
     unmatched_mt5 = sorted(mt5_sigs - journal_sigs)
@@ -830,21 +828,21 @@ def main():
         rows.append(row)
 
     if not quiet and unmatched_mt5:
-        print(f"\n⚠ {len(unmatched_mt5)} sig_ids con posiciones en MT5 SIN "
-              f"senal en el journal (no entran al ledger):")
+        print(f"\n⚠ {len(unmatched_mt5)} sig_ids with positions in MT5 WITHOUT "
+              f"a signal in the journal (not included in ledger):")
         print(f"  {unmatched_mt5[:15]}{' ...' if len(unmatched_mt5) > 15 else ''}")
-        print(f"  → probable ruido de pruebas viejas o comments de otro formato.")
+        print(f"  → likely old test noise or comments in another format.")
 
-    # 5. Escribir ledger (regenera entero — idempotente)
+    # 5. Write ledger (regenerates entirely — idempotent)
     LEDGER_FILE.parent.mkdir(parents=True, exist_ok=True)
     with open(LEDGER_FILE, "w", encoding="utf-8") as f:
         for row in rows:
-            # set() no es JSON-serializable — ya convertido en reconcile_signal
+            # set() is not JSON-serializable — already converted in reconcile_signal
             f.write(json.dumps(row, default=str) + "\n")
 
     if not quiet:
         _print_summary(rows)
-    print(f"\n>>> Ledger escrito: {LEDGER_FILE} ({len(rows)} trades)")
+    print(f"\n>>> Ledger written: {LEDGER_FILE} ({len(rows)} trades)")
     return rows
 
 
@@ -854,45 +852,45 @@ def _print_summary(rows):
     partial = [r for r in rows if r["status"] == "partial"]
     no_pos = [r for r in rows if r["status"] == "no_position"]
 
-    # Separar cerrados fiables (P&L MT5 completo) de los de formato viejo
-    closed_fiables = [r for r in closed if r["pnl_mt5_complete"]]
-    closed_parciales = [r for r in closed if not r["pnl_mt5_complete"]]
+    # Separate reliable closed trades (complete MT5 P&L) from old-format ones
+    closed_reliable = [r for r in closed if r["pnl_mt5_complete"]]
+    closed_partial = [r for r in closed if not r["pnl_mt5_complete"]]
 
     print(f"\n{'─'*70}")
-    print(f"RESUMEN")
+    print(f"SUMMARY")
     print(f"{'─'*70}")
-    print(f"  Trades cerrados:   {len(closed)}  "
-          f"({len(closed_fiables)} reconciliables, "
-          f"{len(closed_parciales)} formato viejo parcial)")
-    print(f"  Abiertos:          {len(open_r)}")
-    print(f"  Parciales:         {len(partial)}")
-    print(f"  Sin posicion:      {len(no_pos)}")
+    print(f"  Closed trades:     {len(closed)}  "
+          f"({len(closed_reliable)} reconcilable, "
+          f"{len(closed_partial)} old partial format)")
+    print(f"  Open:              {len(open_r)}")
+    print(f"  Partial:           {len(partial)}")
+    print(f"  No position:       {len(no_pos)}")
 
-    pnl_fiable = sum(r["pnl_real_mt5"] for r in closed_fiables)
-    print(f"\n  P&L REAL (MT5) — trades reconciliables: ${pnl_fiable:+.2f}")
-    if closed_parciales:
-        print(f"  ({len(closed_parciales)} trades de formato viejo no entran "
-              f"al total — DCAs sin sig_id, P&L MT5 incompleto)")
+    pnl_reliable = sum(r["pnl_real_mt5"] for r in closed_reliable)
+    print(f"\n  REAL P&L (MT5) — reconcilable trades: ${pnl_reliable:+.2f}")
+    if closed_partial:
+        print(f"  ({len(closed_partial)} old-format trades not included in "
+              f"total — DCAs without sig_id, incomplete MT5 P&L)")
 
-    # Discrepancias (solo de los fiables)
-    discrep = [r for r in closed_fiables if r["reconciled_ok"] is False]
+    # Discrepancies (reliable only)
+    discrep = [r for r in closed_reliable if r["reconciled_ok"] is False]
     if discrep:
-        print(f"\n  ⚠ {len(discrep)} trades RECONCILIABLES con DISCREPANCIA journal vs MT5:")
+        print(f"\n  ⚠ {len(discrep)} RECONCILABLE trades with journal vs MT5 DISCREPANCY:")
         for r in discrep:
             print(f"    {r['sig_id']:22s} journal=${r['pnl_journal']:+.2f}  "
                   f"MT5=${r['pnl_real_mt5']:+.2f}  diff=${r['pnl_discrepancy']:+.2f}")
         total_disc = sum(abs(r["pnl_discrepancy"]) for r in discrep)
-        print(f"    Descuadre total: ${total_disc:.2f}")
+        print(f"    Total mismatch: ${total_disc:.2f}")
     else:
-        print(f"\n  ✓ Sin discrepancias en los trades reconciliables")
+        print(f"\n  ✓ No discrepancies in reconcilable trades")
 
-    # Huerfanos
-    huerfanos = [r for r in closed if not r["journal_has_signal_closed"]]
-    if huerfanos:
-        print(f"\n  ⚠ {len(huerfanos)} HUERFANOS (cerraron en MT5, journal no lo registro):")
-        for r in huerfanos:
-            tag = "" if r["pnl_mt5_complete"] else "  (P&L parcial, formato viejo)"
-            print(f"    {r['sig_id']:22s} P&L real MT5 = ${r['pnl_real_mt5']:+.2f}{tag}")
+    # Orphans
+    orphans = [r for r in closed if not r["journal_has_signal_closed"]]
+    if orphans:
+        print(f"\n  ⚠ {len(orphans)} ORPHANS (closed in MT5, journal did not record it):")
+        for r in orphans:
+            tag = "" if r["pnl_mt5_complete"] else "  (partial P&L, old format)"
+            print(f"    {r['sig_id']:22s} Real MT5 P&L = ${r['pnl_real_mt5']:+.2f}{tag}")
 
 
 if __name__ == "__main__":

@@ -1,20 +1,20 @@
 """
-test_strategies.py — Suite de regresión para strategies.py.
+test_strategies.py — Regression suite for strategies.py.
 
-Cubre:
-  - is_reenter_signal (varios formatos)
+Covers:
+  - is_reenter_signal (several formats)
   - is_high_risk_signal
-  - should_skip_signal (RE-ENTER, otros)
+  - should_skip_signal (RE-ENTER, others)
   - lot_multiplier_for_signal (normal vs HIGH RISK)
-  - record_sl_hit (con cuidado del test mode)
-  - is_post_sl_momentum (sin events / con event reciente / con event viejo)
+  - record_sl_hit (careful with test mode)
+  - is_post_sl_momentum (no events / recent event / old event)
   - max_tp_index_for_signal
   - time_stop_for_signal
-  - _purge_old (limpieza de eventos viejos)
+  - _purge_old (cleanup of old events)
 
-NOTA: record_sl_hit chequea journal.is_test_mode() y skipea bajo test_context.
-Para los tests de momentum manipulamos _recent_sl_hits directamente para
-evitar la dependencia.
+NOTE: record_sl_hit checks journal.is_test_mode() and skips under test_context.
+For the momentum tests we manipulate _recent_sl_hits directly to
+avoid the dependency.
 """
 
 import pytest
@@ -61,7 +61,7 @@ class TestIsReenterSignal:
         "TP1 hit",
         "Move SL to BE",
         "Close all positions",
-        "first entry",  # NO es re-enter, es la primera entrada
+        "first entry",  # NOT a re-enter, it is the first entry
     ])
     def test_does_not_match_normal_signals(self, text):
         assert is_reenter_signal(text) is False
@@ -70,7 +70,7 @@ class TestIsReenterSignal:
         assert is_reenter_signal("") is False
 
     def test_none_text(self):
-        # Defensivo
+        # Defensive
         assert is_reenter_signal(None) is False
 
 
@@ -104,7 +104,7 @@ class TestIsHighRiskSignal:
 
 class TestShouldSkipSignal:
     def test_reenter_canal2_skipped(self, monkeypatch):
-        # Por defecto STRATEGY_SKIP_REENTER=True (default config)
+        # By default STRATEGY_SKIP_REENTER=True (default config)
         monkeypatch.setattr(config, "STRATEGY_SKIP_REENTER", True)
         skip, reason = should_skip_signal("Re-enter Gold", "BUY", "canal2")
         assert skip is True
@@ -124,8 +124,8 @@ class TestShouldSkipSignal:
 
     def test_canal1_normal_not_skipped(self, monkeypatch):
         monkeypatch.setattr(config, "STRATEGY_SKIP_REENTER", True)
-        # Canal 1 no manda re-enters explícitos, pero la función igualmente
-        # se llama sin texto desde el sticker handler con text=""
+        # Channel 1 does not send explicit re-enters, but the function is still
+        # called with no text from the sticker handler with text=""
         skip, reason = should_skip_signal("", "BUY", "canal1")
         assert skip is False
 
@@ -192,8 +192,8 @@ class TestPurgeOld:
 # ─── is_post_sl_momentum ────────────────────────────────────────────────────
 
 class TestIsPostSlMomentum:
-    """Manipulamos _recent_sl_hits directamente para evitar el guard de
-    test_mode en record_sl_hit."""
+    """We manipulate _recent_sl_hits directly to bypass the
+    test_mode guard in record_sl_hit."""
 
     def test_no_events_returns_false(self, fresh_strategies_history):
         assert is_post_sl_momentum("canal2") is False
@@ -202,7 +202,7 @@ class TestIsPostSlMomentum:
                                                     monkeypatch):
         monkeypatch.setattr(config, "STRATEGY_POST_SL_WINDOW_MIN", 30)
         monkeypatch.setattr(config, "STRATEGY_POST_SL_MAX_DURATION_S", 600)
-        # SL hit hace 5min con duración 300s → cumple ambos criterios
+        # SL hit 5 minutes ago with a 300s duration → meets both criteria
         _recent_sl_hits.append(_SLEvent(
             timestamp=datetime.utcnow() - timedelta(minutes=5),
             duration_s=300,
@@ -213,7 +213,7 @@ class TestIsPostSlMomentum:
     def test_old_sl_event_purged(self, fresh_strategies_history, monkeypatch):
         monkeypatch.setattr(config, "STRATEGY_POST_SL_WINDOW_MIN", 30)
         monkeypatch.setattr(config, "STRATEGY_POST_SL_MAX_DURATION_S", 600)
-        # Event de hace 60min, fuera de ventana 30min → NO momentum
+        # Event from 60 minutes ago, outside the 30min window → NO momentum
         _recent_sl_hits.append(_SLEvent(
             timestamp=datetime.utcnow() - timedelta(minutes=60),
             duration_s=300,
@@ -225,8 +225,8 @@ class TestIsPostSlMomentum:
                                             monkeypatch):
         monkeypatch.setattr(config, "STRATEGY_POST_SL_WINDOW_MIN", 30)
         monkeypatch.setattr(config, "STRATEGY_POST_SL_MAX_DURATION_S", 600)
-        # SL hace 5min PERO duración 1200s (>10min) → NO es post-SL momentum
-        # (criterio: SL rápido <10min indica fuerte movimiento contrario)
+        # SL 5 minutes ago BUT duration 1200s (>10min) → NOT post-SL momentum
+        # (criterion: a fast SL <10min indicates a strong opposite move)
         _recent_sl_hits.append(_SLEvent(
             timestamp=datetime.utcnow() - timedelta(minutes=5),
             duration_s=1200,
@@ -238,7 +238,7 @@ class TestIsPostSlMomentum:
                                                    monkeypatch):
         monkeypatch.setattr(config, "STRATEGY_POST_SL_WINDOW_MIN", 30)
         monkeypatch.setattr(config, "STRATEGY_POST_SL_MAX_DURATION_S", 600)
-        # Event en canal1 → NO debe disparar para canal2
+        # Event in Channel 1 → must NOT trigger for Channel 2
         _recent_sl_hits.append(_SLEvent(
             timestamp=datetime.utcnow() - timedelta(minutes=5),
             duration_s=300,
@@ -259,7 +259,7 @@ class TestMaxTpIndexForSignal:
     def test_enabled_no_momentum_returns_none(self, fresh_strategies_history,
                                                monkeypatch):
         monkeypatch.setattr(config, "STRATEGY_POST_SL_TP_CAP_ENABLED", True)
-        # Sin SL hit reciente → no momentum → no cap
+        # No recent SL hit → no momentum → no cap
         assert max_tp_index_for_signal("canal2") is None
 
     def test_enabled_with_momentum_returns_cap_index(

@@ -1,17 +1,17 @@
 """
-test_state.py — Suite de regresión para state.py.
+test_state.py — Regression suite for state.py.
 
-Cubre:
-  - Signal.tp_for_position (escalonado, target_tp_index, max_tp_index cap)
+Covers:
+  - Signal.tp_for_position (stepped, target_tp_index, max_tp_index cap)
   - Signal.be_trigger_price
-  - Signal.effective_lot (con multiplier)
+  - Signal.effective_lot (with multiplier)
   - Signal.all_filled_tickets
-  - Signal.magic (por canal)
+  - Signal.magic (by channel)
   - StateManager.add / get / latest_open / close
-  - StateManager.alias (mismo signal bajo dos message_ids)
+  - StateManager.alias (same signal under two message_ids)
 
-NO toca build_context (depende de MT5 — se cubrirá con mocks en futura
-fase si es necesario, hoy no es crítico).
+Does NOT touch build_context (depends on MT5 — can be covered with mocks in a
+future phase if needed; not critical today).
 """
 
 import pytest
@@ -24,7 +24,7 @@ import config
 # ─── Signal.tp_for_position ─────────────────────────────────────────────────
 
 class TestTpForPosition:
-    """Calcula el TP de cada posición según el modo (escalonado vs target_tp_index)."""
+    """Calculates TP for each position based on mode (stepped vs target_tp_index)."""
 
     def test_escalonado_market_to_tp1(self):
         sig = Signal(channel="canal2", message_id=1, direction="BUY",
@@ -44,7 +44,7 @@ class TestTpForPosition:
             assert sig.tp_for_position(i) == sig.tps[i]
 
     def test_escalonado_overflow_uses_last_tp(self):
-        # Posición i=5 con solo 5 tps → usa el último (índice 4)
+        # Position i=5 with only 5 tps → uses the last one (index 4)
         sig = Signal(channel="canal2", message_id=1, direction="BUY",
                      tps=[2002, 2004, 2006, 2008, 2010])
         assert sig.tp_for_position(5) == 2010
@@ -55,7 +55,7 @@ class TestTpForPosition:
         assert sig.tp_for_position(0) is None
 
     def test_target_tp_index_uniform(self):
-        # Si target_tp_index=3 (TP4), TODAS las posiciones van a tps[3]=2008
+        # If target_tp_index=3 (TP4), ALL positions go to tps[3]=2008
         sig = Signal(channel="canal2", message_id=1, direction="BUY",
                      tps=[2002, 2004, 2006, 2008, 2010],
                      target_tp_index=3)
@@ -63,7 +63,7 @@ class TestTpForPosition:
             assert sig.tp_for_position(i) == 2008
 
     def test_target_tp_index_overflow_caps(self):
-        # target_tp_index=99 → cap al último TP disponible
+        # target_tp_index=99 → cap to last available TP
         sig = Signal(channel="canal2", message_id=1, direction="BUY",
                      tps=[2002, 2004, 2006],
                      target_tp_index=99)
@@ -71,18 +71,18 @@ class TestTpForPosition:
             assert sig.tp_for_position(i) == 2006
 
     def test_max_tp_index_caps_escalonado(self):
-        # max_tp_index=2 → posiciones >=2 todas van a tps[2]=2006
+        # max_tp_index=2 → positions >=2 all go to tps[2]=2006
         sig = Signal(channel="canal2", message_id=1, direction="BUY",
                      tps=[2002, 2004, 2006, 2008, 2010],
                      max_tp_index=2)
         assert sig.tp_for_position(0) == 2002  # idx 0 < 2 → tps[0]
         assert sig.tp_for_position(1) == 2004  # idx 1 < 2 → tps[1]
         assert sig.tp_for_position(2) == 2006  # idx 2 = max_tp_index
-        assert sig.tp_for_position(3) == 2006  # idx 3 capped a 2
-        assert sig.tp_for_position(4) == 2006  # idx 4 capped a 2
+        assert sig.tp_for_position(3) == 2006  # idx 3 capped at 2
+        assert sig.tp_for_position(4) == 2006  # idx 4 capped at 2
 
     def test_n_total_open_param_is_noop(self):
-        # n_total_open ya no afecta el cálculo (param mantenido por compat).
+        # n_total_open no longer affects calculation (param kept for compat).
         sig = Signal(channel="canal2", message_id=1, direction="BUY",
                      tps=[2002, 2004, 2006, 2008, 2010])
         assert sig.tp_for_position(0, n_total_open=1) == 2002
@@ -138,7 +138,7 @@ class TestEffectiveLot:
         assert sig.effective_lot == expected
 
     def test_min_lot_cap(self):
-        # Mult muy bajo nunca cae bajo 0.01
+        # A very low multiplier never falls below 0.01
         sig = Signal(channel="canal2", message_id=1, direction="BUY",
                      lot_multiplier=0.0)
         assert sig.effective_lot == 0.01
@@ -165,7 +165,7 @@ class TestAllFilledTickets:
         assert sig.all_filled_tickets == [100, 101, 102, 103]
 
     def test_no_market_only_dcas(self):
-        # Caso raro: market falló pero DCAs sí (no debería pasar pero defensive)
+        # Rare case: market failed but DCAs did (should not happen but defensive)
         sig = Signal(channel="canal2", message_id=1, direction="BUY",
                      dca_tickets=[101, 102])
         assert sig.all_filled_tickets == [101, 102]
@@ -174,10 +174,10 @@ class TestAllFilledTickets:
         sig = Signal(channel="canal2", message_id=1, direction="BUY")
         assert sig.all_filled_tickets == []
 
-    # ─── Double Market: extra_market_tickets en all_filled_tickets ─────
+    # ─── Double Market: extra_market_tickets in all_filled_tickets ─────
     def test_double_market_includes_extra(self):
-        """Cuando hay un Market B (double_market), all_filled_tickets lo
-        incluye despues del market_ticket y antes de las DCAs."""
+        """When there is a Market B (double_market), all_filled_tickets
+        includes it after the market_ticket and before the DCAs."""
         sig = Signal(channel="canal2", message_id=1, direction="BUY",
                      market_ticket=100,
                      extra_market_tickets=[200],
@@ -185,25 +185,25 @@ class TestAllFilledTickets:
         assert sig.all_filled_tickets == [100, 200, 101, 102]
 
     def test_double_market_only(self):
-        """Market A + Market B sin DCAs aun rellenos."""
+        """Market A + Market B with no DCAs filled yet."""
         sig = Signal(channel="canal2", message_id=1, direction="BUY",
                      market_ticket=100,
                      extra_market_tickets=[200])
         assert sig.all_filled_tickets == [100, 200]
 
     def test_double_market_with_tp_override(self):
-        """Market B usa tp_overrides para asignar TP escalonado distinto.
-        Aqui validamos que el override funciona como en rescue_market."""
+        """Market B uses tp_overrides to assign a different staggered TP.
+        Here we validate that the override works as in rescue_market."""
         sig = Signal(channel="canal2", message_id=1, direction="BUY",
                      tps=[2002, 2004, 2006, 2008, 2010],
                      market_ticket=100,
                      extra_market_tickets=[200],
                      tp_overrides={200: 2})  # Market B → TP3 (idx=2)
-        # Pos market (i=0): escalonado → tps[0] = 2002 (TP1)
+        # Market position (i=0): staggered → tps[0] = 2002 (TP1)
         assert sig.tp_for_position(0) == 2002
-        # tp_overrides actua a nivel de ticket en _apply_sl_tp del listener,
-        # NO directamente en tp_for_position. Aqui validamos solo que el dict
-        # esta correctamente almacenado.
+        # tp_overrides acts at ticket level in listener's _apply_sl_tp,
+        # NOT directly in tp_for_position. Here we only validate that the dict
+        # is stored correctly.
         assert sig.tp_overrides[200] == 2
 
     def test_pending_correction_field_default_empty(self):
@@ -212,14 +212,14 @@ class TestAllFilledTickets:
         assert sig.pending_correction == {}
 
     def test_double_market_dca_skip_b_slot_idx(self):
-        """Logica del calculo de override para DCAs cuando hay doble market.
+        """Override calculation logic for DCAs when double market is active.
 
-        Replica `dca_monitor` (lineas que asignan tp_override_idx):
-        Sin doble market: DCA[0]=tps[1]=TP2, DCA[1]=tps[2]=TP3.
-        Con doble market (B en TP3=idx2): DCA[0]=tps[1]=TP2, DCA[1]=tps[3]=TP4
-        (saltamos el slot de B para evitar duplicado).
+        Mirrors `dca_monitor` (lines assigning tp_override_idx):
+        Without double market: DCA[0]=tps[1]=TP2, DCA[1]=tps[2]=TP3.
+        With double market (B at TP3=idx2): DCA[0]=tps[1]=TP2, DCA[1]=tps[3]=TP4
+        (skip B's slot to avoid duplicate).
         """
-        # Replica de la logica de dca_monitor _compute_tp_idx (inline):
+        # Replica of dca_monitor's _compute_tp_idx logic (inline):
         def compute_dca_override(tps, position_index, b_idx, has_double_market):
             if not has_double_market or not tps:
                 return None
@@ -229,19 +229,19 @@ class TestAllFilledTickets:
             return min(target_idx, len(tps) - 1)
 
         tps = [2002, 2004, 2006, 2008, 2010]
-        b_idx = 2  # Market B en TP3
+        b_idx = 2  # Market B at TP3
 
-        # Sin doble market → None (escalonado natural)
+        # Without double market → None (natural staggering)
         assert compute_dca_override(tps, 1, b_idx, False) is None
 
-        # Con doble market:
+        # With double market:
         # DCA[0] (position_index=1): 1 < 2 → target=1 → tps[1]=TP2 ✓
         assert compute_dca_override(tps, 1, b_idx, True) == 1
         # DCA[1] (position_index=2): 2 >= 2 → target=3 → tps[3]=TP4 ✓
         assert compute_dca_override(tps, 2, b_idx, True) == 3
         # DCA[2] (position_index=3): 3 >= 2 → target=4 → tps[4]=TP5
         assert compute_dca_override(tps, 3, b_idx, True) == 4
-        # DCA[3] (position_index=4): 4 >= 2 → target=5 → cap a tps[4]=TP5
+        # DCA[3] (position_index=4): 4 >= 2 → target=5 → capped at tps[4]=TP5
         assert compute_dca_override(tps, 4, b_idx, True) == 4
 
 
@@ -257,7 +257,7 @@ class TestMagic:
         assert sig.magic == config.MT5_MAGIC_CANAL2
 
     def test_canal1_canal2_magics_distinct(self):
-        # Crítico para que el bot no cruce posiciones entre canales
+        # Critical so the bot does not mix positions between channels
         assert config.MT5_MAGIC_CANAL1 != config.MT5_MAGIC_CANAL2
 
 
@@ -268,7 +268,7 @@ class TestStateManagerBasic:
         sig = Signal(channel="canal2", message_id=42, direction="BUY")
         fresh_state.add(sig)
         retrieved = fresh_state.get("canal2", 42)
-        assert retrieved is sig  # mismo objeto
+        assert retrieved is sig  # same object
 
     def test_get_missing_returns_none(self, fresh_state):
         assert fresh_state.get("canal2", 99999) is None
@@ -276,22 +276,22 @@ class TestStateManagerBasic:
     def test_get_wrong_channel_returns_none(self, fresh_state):
         sig = Signal(channel="canal2", message_id=42, direction="BUY")
         fresh_state.add(sig)
-        # Mismo message_id pero canal distinto → no coincide
+        # Same message_id but different channel → no match
         assert fresh_state.get("canal1", 42) is None
 
 
 # ─── StateManager.alias ─────────────────────────────────────────────────────
 
 class TestStateManagerAlias:
-    """Crítico para canal 1: el sticker (msg_id A) abre la posición, pero
-    el texto posterior (msg_id B) y los mgmt msgs son reply a B, no a A.
-    Sin alias, los mgmts de B no encuentran el signal."""
+    """Critical for channel 1: the sticker (msg_id A) opens the position, but
+    the later text (msg_id B) and mgmt msgs are replies to B, not A.
+    Without alias, B's mgmts cannot find the signal."""
 
     def test_alias_makes_signal_findable_under_two_ids(self, fresh_state):
         sig = Signal(channel="canal1", message_id=100, direction="BUY")
         fresh_state.add(sig)
         fresh_state.alias(sig, 200)
-        # Ambos message_ids devuelven el mismo objeto
+        # Both message_ids return the same object
         assert fresh_state.get("canal1", 100) is sig
         assert fresh_state.get("canal1", 200) is sig
 
@@ -299,7 +299,7 @@ class TestStateManagerAlias:
         sig = Signal(channel="canal1", message_id=100, direction="BUY")
         fresh_state.add(sig)
         fresh_state.alias(sig, 200)
-        # Mutación bajo un ID se ve bajo el otro (no hay copia)
+        # Mutation under one ID is visible under the other (no copy)
         sig.market_ticket = 9999
         assert fresh_state.get("canal1", 100).market_ticket == 9999
         assert fresh_state.get("canal1", 200).market_ticket == 9999
@@ -308,8 +308,8 @@ class TestStateManagerAlias:
         sig = Signal(channel="canal1", message_id=100, direction="BUY")
         fresh_state.add(sig)
         fresh_state.alias(sig, 200)
-        fresh_state.close("canal1", 200)  # cerrar via alias
-        # Ambos quedan cerrados (es el mismo objeto)
+        fresh_state.close("canal1", 200)  # close via alias
+        # Both end up closed (it is the same object)
         assert fresh_state.get("canal1", 100).status == "closed"
         assert fresh_state.get("canal1", 200).status == "closed"
 
@@ -328,7 +328,7 @@ class TestStateManagerLatestOpen:
         s2.status = "closed"
         fresh_state.add(s1)
         fresh_state.add(s2)
-        # s2 cerrada → devuelve s1 aunque s2 sea más reciente
+        # s2 closed → returns s1 even if s2 is newer
         assert fresh_state.latest_open("canal2") is s1
 
     def test_returns_most_recent_open(self, fresh_state):
@@ -350,7 +350,7 @@ class TestStateManagerLatestOpen:
                     timestamp=datetime(2026, 1, 2))
         fresh_state.add(s1)
         fresh_state.add(s2)
-        # Pedir canal1 devuelve s1 aunque s2 sea más reciente
+        # Asking for canal1 returns s1 even if s2 is newer
         assert fresh_state.latest_open("canal1") is s1
         assert fresh_state.latest_open("canal2") is s2
 
@@ -366,12 +366,12 @@ class TestStateManagerClose:
         assert sig.status == "closed"
 
     def test_close_nonexistent_does_not_raise(self, fresh_state):
-        # No-op silencioso
+        # Silent no-op
         fresh_state.close("canal2", 99999)
 
     def test_close_does_not_remove_from_dict(self, fresh_state):
-        # close marca como closed pero no quita del dict
-        # (queda en memoria para histórico hasta proceso muere)
+        # close marks as closed but does not remove from dict
+        # (remains in memory for history until process dies)
         sig = Signal(channel="canal2", message_id=42, direction="BUY")
         fresh_state.add(sig)
         fresh_state.close("canal2", 42)
@@ -381,12 +381,12 @@ class TestStateManagerClose:
 # ─── StateManager.open_signals ──────────────────────────────────────────────
 
 class TestStateManagerOpenSignals:
-    """open_signals: señales abiertas de un canal, DEDUPLICADAS.
+    """open_signals: open signals for a channel, DEDUPLICATED.
 
-    Crítico: un Signal con alias (canal 1 lo registra bajo el sticker Y el
-    texto) aparece bajo 2 keys en _signals. Sin deduplicar por identidad de
-    objeto se contaría 2 veces y el listener creería que hay 2 señales
-    abiertas → marcaría como 'ambiguo' un destino que en realidad es único.
+    Critical: a Signal with an alias (channel 1 registers it under the sticker AND
+    text) appears under 2 keys in _signals. Without deduplicating by object
+    identity it would be counted twice and the listener would think there are 2 open
+    signals → marking as 'ambiguous' a destination that is actually unique.
     """
 
     def test_empty_returns_empty_list(self, fresh_state):
@@ -411,14 +411,14 @@ class TestStateManagerOpenSignals:
         assert fresh_state.open_signals("canal2") == [s2]
 
     def test_aliased_signal_counted_once(self, fresh_state):
-        """REGRESION: canal 1 registra el Signal bajo sticker Y texto. Sin
-        dedup, open_signals lo devolvería 2 veces y el listener trataría un
-        destino único como 'ambiguo'."""
+        """REGRESSION: channel 1 registers the Signal under sticker AND text.
+        Without dedup, open_signals would return it twice and the listener would
+        treat a unique destination as 'ambiguous'."""
         sig = Signal(channel="canal1", message_id=100, direction="BUY")
         fresh_state.add(sig)
-        fresh_state.alias(sig, 200)          # mismo objeto, 2 message_ids
+        fresh_state.alias(sig, 200)          # same object, 2 message_ids
         result = fresh_state.open_signals("canal1")
-        assert result == [sig]               # UNA sola vez
+        assert result == [sig]               # only ONCE
         assert len(result) == 1
 
     def test_two_distinct_signals_sorted_recent_first(self, fresh_state):
@@ -430,5 +430,5 @@ class TestStateManagerOpenSignals:
         fresh_state.add(s2)
         result = fresh_state.open_signals("canal1")
         assert len(result) == 2
-        assert result[0] is s2               # más reciente primero
+        assert result[0] is s2               # most recent first
         assert result[1] is s1

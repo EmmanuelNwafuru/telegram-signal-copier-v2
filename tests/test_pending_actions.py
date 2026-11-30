@@ -1,14 +1,14 @@
 """
-test_pending_actions.py — Tests minimos de la cola de acciones pendientes.
+test_pending_actions.py — Minimal tests for the pending actions queue.
 
-NO testeamos el ciclo completo (requiere mock asyncio + MT5 + ticks).
-Solo cubrimos las INVARIANTES de gestion del task del runner, que es donde
-estaba el bug C4.
+We do NOT test the full cycle (requires asyncio + MT5 + ticks mocks).
+We only cover the runner task management INVARIANTS, which is where
+bug C4 was.
 
-Cubre:
-  - PendingAction.expired (timeout default y custom)
-  - PendingQueue._ensure_runner (no duplica si ya hay task vivo)
-  - REGRESION C4: _log_failure NO resetea self._task (race con runner activo)
+Covers:
+  - PendingAction.expired (default and custom timeout)
+  - PendingQueue._ensure_runner (does not duplicate if a live task exists)
+  - REGRESSION C4: _log_failure does NOT reset self._task (race with active runner)
 """
 
 import asyncio
@@ -47,21 +47,21 @@ class TestPendingActionExpired:
 
     def test_old_action_expired(self):
         act = _make_action()
-        # Forzamos created_at a hace 2h
+        # Force created_at to 2h ago
         act.created_at = time.time() - 7200
         assert act.expired() is True
 
     def test_custom_timeout(self):
         act = _make_action()
         act.timeout_s = 60
-        act.created_at = time.time() - 120  # hace 2min, timeout 1min
+        act.created_at = time.time() - 120  # 2min ago, 1min timeout
         assert act.expired() is True
 
 
 # ─── PendingQueue._ensure_runner ────────────────────────────────────────────
 
 class TestEnsureRunner:
-    """No debe arrancar un segundo runner si ya hay uno vivo."""
+    """Must not start a second runner if one is already alive."""
 
     def test_no_runner_initially(self):
         q = PendingQueue()
@@ -69,8 +69,8 @@ class TestEnsureRunner:
 
     @pytest.mark.asyncio
     async def test_ensure_runner_creates_task_when_none(self):
-        # Setup: parchamos _run con uno trivial que termina inmediato
-        # (no podemos usar el real porque llama MT5).
+        # Setup: patch _run with a trivial one that finishes immediately
+        # (we cannot use the real one because it calls MT5).
         q = PendingQueue()
         run_called = []
 
@@ -86,51 +86,51 @@ class TestEnsureRunner:
     @pytest.mark.asyncio
     async def test_ensure_runner_does_not_create_second_if_alive(self):
         q = PendingQueue()
-        # Encolamos una accion que el runner intentara procesar — pero como
-        # no hay MT5, _try_once fallaria. Para evitarlo, monkey-parchamos
-        # _run con uno que duerme (simula runner activo procesando).
+        # Queue an action the runner would try to process — but since
+        # there is no MT5, _try_once would fail. To avoid that, monkey-patch
+        # _run with one that sleeps (simulates an active runner processing).
         async def fake_run():
             await asyncio.sleep(0.5)
         q._run = fake_run  # type: ignore
         q._ensure_runner()
         first_task = q._task
         assert first_task is not None
-        # Llamamos otra vez mientras el runner sigue corriendo
+        # Call again while the runner is still running
         q._ensure_runner()
-        # No debe haberse reemplazado por uno nuevo
+        # It must not have been replaced by a new one
         assert q._task is first_task
-        # Esperamos que termine
+        # Wait for it to finish
         await asyncio.wait_for(q._task, timeout=2.0)
 
 
-# ─── REGRESION C4 ───────────────────────────────────────────────────────────
+# ─── REGRESSION C4 ──────────────────────────────────────────────────────────
 
 class TestC4LogFailureDoesNotResetTask:
-    """Bug C4: _log_failure reseteaba self._task = None mientras _run seguia
-    activo. Race: la siguiente add() veia None y arrancaba SEGUNDO runner."""
+    """Bug C4: _log_failure reset self._task = None while _run was still
+    active. Race: the next add() saw None and started a SECOND runner."""
 
     @pytest.mark.asyncio
     async def test_log_failure_preserves_task_reference(self):
         q = PendingQueue()
-        # Setup minimo: simulamos un runner activo con un task dummy
+        # Minimal setup: simulate an active runner with a dummy task
         async def dummy_run():
             await asyncio.sleep(1.0)
         q._task = asyncio.create_task(dummy_run())
         original_task = q._task
 
-        # Simulamos una accion que va a fallar — encolamos y llamamos
-        # _log_failure manualmente con cualquier reason
+        # Simulate an action that will fail — queue it and call
+        # _log_failure manually with any reason
         act = _make_action()
         q._log_failure(act, reason="test_regression_c4")
 
-        # CRITICAL: _log_failure NO debe haber tocado self._task
+        # CRITICAL: _log_failure MUST NOT have touched self._task
         assert q._task is original_task, (
-            "REGRESION C4: _log_failure reseteo self._task, lo que crea "
-            "race condition cuando el runner sigue activo y add() arranca "
-            "un segundo runner coexistiendo."
+            "REGRESSION C4: _log_failure reset self._task, creating a "
+            "race condition while the runner is still active and add() "
+            "starts a second runner that coexists."
         )
 
-        # Limpieza: cancelamos el dummy task
+        # Cleanup: cancel the dummy task
         original_task.cancel()
         try:
             await original_task

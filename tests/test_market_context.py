@@ -1,9 +1,9 @@
 """
-test_market_context.py — Tests del snapshot de mercado al entrar.
+test_market_context.py — Tests for the market snapshot on entry.
 
-compute_market_context(symbol) captura {atr_m5_14, recent_5m_range,
-current_price_at_signal} desde MT5. Defensivo: si MT5 falla devuelve None
-(el listener lo loguea como null sin bloquear la apertura).
+compute_market_context(symbol) captures {atr_m5_14, recent_5m_range,
+current_price_at_signal} from MT5. Defensive: if MT5 fails it returns None
+(the listener logs it as null without blocking the entry).
 """
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -15,14 +15,14 @@ import market_context
 
 @pytest.fixture
 def mt5_mock(monkeypatch):
-    """Sustituye market_context.mt5 por un MagicMock — sin tocar MT5 real."""
+    """Replaces market_context.mt5 with a MagicMock — without touching real MT5."""
     mt5 = MagicMock()
     monkeypatch.setattr(market_context, "mt5", mt5)
     return mt5
 
 
 def _bar(high, low, close=None):
-    """Barra MT5-style: solo necesitamos .high y .low para el ATR."""
+    """MT5-style bar: we only need .high and .low for the ATR."""
     return SimpleNamespace(high=high, low=low,
                            close=close if close is not None else (high + low) / 2)
 
@@ -30,7 +30,7 @@ def _bar(high, low, close=None):
 class TestComputeMarketContext:
 
     def test_happy_path(self, mt5_mock):
-        # 14 barras M5 con (high-low) = 1.0 cada una → ATR = 1.0
+        # 14 M5 bars with (high-low) = 1.0 each → ATR = 1.0
         bars = [_bar(2001.0, 2000.0) for _ in range(14)]
         mt5_mock.copy_rates_from_pos.return_value = bars
         mt5_mock.symbol_info_tick.return_value = SimpleNamespace(
@@ -42,7 +42,7 @@ class TestComputeMarketContext:
         assert ctx["current_price_at_signal"] == 2000.6  # mid bid/ask
 
     def test_variable_atr(self, mt5_mock):
-        # Mix de rangos: [2.0, 1.0, 0.5, ...] → ATR = media
+        # Mix of ranges: [2.0, 1.0, 0.5, ...] → ATR = average
         bars = [_bar(100.0 + r, 100.0) for r in [2.0, 1.0, 0.5, 1.5, 2.5,
                                                     1.0, 0.5, 1.0, 1.5, 2.0,
                                                     0.8, 1.2, 1.0, 1.0]]
@@ -67,8 +67,8 @@ class TestComputeMarketContext:
         assert market_context.compute_market_context("XAUUSD") is None
 
     def test_tick_failure_still_returns_atr(self, mt5_mock):
-        """Si el tick falla pero las barras llegan, devuelve ATR + range
-        con current_price=None — info parcial mejor que ninguna."""
+        """If the tick fails but the bars arrive, return ATR + range with
+        current_price=None — partial info is better than none."""
         bars = [_bar(2001.0, 2000.0) for _ in range(14)]
         mt5_mock.copy_rates_from_pos.return_value = bars
         mt5_mock.symbol_info_tick.return_value = None

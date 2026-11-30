@@ -1,4 +1,4 @@
-"""Muestra los últimos 5 usos de cada sticker con el texto que vino después."""
+"""Shows the last 5 uses of each sticker with the text that followed it."""
 import asyncio
 from telethon import TelegramClient
 from dotenv import load_dotenv
@@ -18,9 +18,9 @@ async def main():
     messages = []
     async for msg in client.iter_messages(CANAL_1_ID, limit=500):
         messages.append(msg)
-    # Mantener orden: newest first (como devuelve Telethon)
-    # Para el texto siguiente necesitamos el mensaje cronológicamente posterior = índice mayor en lista invertida
-    messages_chrono = list(reversed(messages))  # oldest first, para buscar "siguiente"
+    # Keep order: newest first (as returned by Telethon)
+    # For the following text we need the chronologically later message = higher index in the reversed list
+    messages_chrono = list(reversed(messages))  # oldest first, to search for the "next" message
 
     for label, sid in [("BUY", BUY_ID), ("SELL", SELL_ID)]:
         print(f"\n── Sticker {label} (ID={sid}) ──────────────")
@@ -29,15 +29,15 @@ async def main():
             if not msg.sticker or msg.sticker.id != sid:
                 continue
             count += 1
-            siguiente = ""
+            following = ""
             for j in range(i+1, min(i+4, len(messages_chrono))):
                 if messages_chrono[j].text:
-                    siguiente = messages_chrono[j].text[:60]
+                    following = messages_chrono[j].text[:60]
                     break
-            hora = msg.date.strftime("%Y-%m-%d %H:%M UTC")
-            print(f"  {hora} → {siguiente or '(sin texto siguiente)'}")
+            timestamp = msg.date.strftime("%Y-%m-%d %H:%M UTC")
+            print(f"  {timestamp} → {following or '(no following text)'}")
 
-        print(f"  (total en ventana de 300 msgs: {count})")
+        print(f"  (total in 300-message window: {count})")
 
     await client.disconnect()
 

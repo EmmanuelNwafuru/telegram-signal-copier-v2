@@ -1,47 +1,47 @@
 """
-Clasificación de códigos de error de MT5 y manejo de stops_level del broker.
+Classification of MT5 error codes and handling of the broker's stops_level.
 """
 
 import MetaTrader5 as mt5
 import config
 
-# Códigos que justifican reintentar inmediatamente
+# Codes that justify retrying immediately
 TRANSIENT = {
     10004,  # TRADE_RETCODE_REQUOTE           — requote
-    10008,  # TRADE_RETCODE_PLACED            — placed pero no ejecutado aún
-    10021,  # TRADE_RETCODE_PRICE_OFF         — precio desactualizado
-    10018,  # TRADE_RETCODE_MARKET_CLOSED     — mercado cerrado (puede reabrir)
-    10027,  # TRADE_RETCODE_CLIENT_DISABLES_AT — algoritmo desactivado temporalmente
+    10008,  # TRADE_RETCODE_PLACED            — placed but not executed yet
+    10021,  # TRADE_RETCODE_PRICE_OFF         — stale price
+    10018,  # TRADE_RETCODE_MARKET_CLOSED     — market closed (may reopen)
+    10027,  # TRADE_RETCODE_CLIENT_DISABLES_AT — algorithm temporarily disabled
 }
 
-# Códigos por precio/stops — encolar para reintento en cada tick
+# Price/stops-related codes — queue for retry on every tick
 STOPS_RELATED = {
-    10016,  # TRADE_RETCODE_INVALID_STOPS     — SL/TP inválidos (muy cerca del precio)
-    10017,  # TRADE_RETCODE_TRADE_DISABLED    — negociación desactivada
-    10015,  # TRADE_RETCODE_INVALID_PRICE     — precio inválido
+    10016,  # TRADE_RETCODE_INVALID_STOPS     — invalid SL/TP (too close to price)
+    10017,  # TRADE_RETCODE_TRADE_DISABLED    — trading disabled
+    10015,  # TRADE_RETCODE_INVALID_PRICE     — invalid price
 }
 
-# Códigos que indican que la posición ya no existe
+# Codes indicating the position no longer exists
 POSITION_GONE = {
-    10013,  # TRADE_RETCODE_INVALID            — operación inválida (pos. cerrada)
-    10011,  # TRADE_RETCODE_ERROR              — error general (a veces pos. cerrada)
+    10013,  # TRADE_RETCODE_INVALID            — invalid operation (position closed)
+    10011,  # TRADE_RETCODE_ERROR              — general error (sometimes position closed)
 }
 
-# Códigos permanentes — no reintentar
+# Permanent codes — do not retry
 PERMANENT = {
-    10019,  # TRADE_RETCODE_NO_MONEY           — sin margen
-    10014,  # TRADE_RETCODE_INVALID_VOLUME     — lote inválido
-    10020,  # TRADE_RETCODE_PRICE_CHANGED      — (a veces reintentar)
-    10030,  # TRADE_RETCODE_INVALID_FILL       — llenado inválido
+    10019,  # TRADE_RETCODE_NO_MONEY           — no margin
+    10014,  # TRADE_RETCODE_INVALID_VOLUME     — invalid lot
+    10020,  # TRADE_RETCODE_PRICE_CHANGED      — (sometimes worth retrying)
+    10030,  # TRADE_RETCODE_INVALID_FILL       — invalid fill
 }
 
 
 def classify(retcode: int) -> str:
     if retcode == mt5.TRADE_RETCODE_DONE:
         return "OK"
-    # 10025 = TRADE_RETCODE_NO_CHANGES — la posición ya tenía esos valores exactos.
-    # No es un fallo: el objetivo estaba logrado. Tratar como OK para no loguear
-    # como mt5_action_failed en pending_actions y no contaminar execution quality.
+    # 10025 = TRADE_RETCODE_NO_CHANGES — the position already had exactly those values.
+    # Not a failure: the goal was already achieved. Treat as OK so it is not logged
+    # as mt5_action_failed in pending_actions and does not contaminate execution quality.
     if retcode == 10025:
         return "OK"
     if retcode in STOPS_RELATED:
@@ -56,28 +56,28 @@ def classify(retcode: int) -> str:
 
 
 def get_stops_level_pts() -> float:
-    """Devuelve la distancia mínima entre precio actual y SL/TP, en dólares de XAUUSD."""
+    """Returns the minimum distance between the current price and SL/TP, in XAUUSD dollars."""
     info = mt5.symbol_info(config.MT5_SYMBOL)
     if not info:
         return 0.0
-    # stops_level viene en puntos del símbolo. Para XAUUSD un punto = 0.01
+    # stops_level is expressed in symbol points. For XAUUSD one point = 0.01
     return info.trade_stops_level * info.point
 
 
 def adjust_sl_to_legal(direction: str, desired_sl: float) -> float | None:
     """
-    Si el SL deseado está dentro del stops_level, lo ajusta al mínimo legal.
-    Devuelve None si no se puede obtener tick.
+    If the desired SL is inside stops_level, adjusts it to the legal minimum.
+    Returns None if a tick cannot be obtained.
     """
     tick = mt5.symbol_info_tick(config.MT5_SYMBOL)
     if not tick:
         return None
     min_dist = get_stops_level_pts()
     if direction == "BUY":
-        # Para BUY, SL < bid. Máximo legal = bid - min_dist
+        # For BUY, SL < bid. Legal maximum = bid - min_dist
         max_legal = tick.bid - min_dist
         return min(desired_sl, max_legal)
     else:
-        # Para SELL, SL > ask. Mínimo legal = ask + min_dist
+        # For SELL, SL > ask. Legal minimum = ask + min_dist
         min_legal = tick.ask + min_dist
         return max(desired_sl, min_legal)

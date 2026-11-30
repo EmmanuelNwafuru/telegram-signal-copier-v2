@@ -1,32 +1,32 @@
 """
-test_executor_resync.py — Regresión del parser de comments para el resync.
+test_executor_resync.py — Regression for the comment parser used by resync.
 
-executor._parse_signal_id_from_comment reconoce el comment de una posición
-MT5 y devuelve (channel, message_id). Es la pieza con la que el resync
-on-startup reconstruye las señales tras un reinicio del bot.
+executor._parse_signal_id_from_comment recognizes an MT5 position comment
+and returns (channel, message_id). This is the piece resync uses on startup
+to reconstruct signals after a bot restart.
 
-Crítico: el modo scale_out (2026-05-17) abre varias posiciones market por
-señal con comments c2_<id>_B1 .. _B4. Si el regex no las reconoce, el
-resync las ignora y quedan como posiciones huérfanas. Estos tests fijan
-ese contrato.
+Critical: scale_out mode (2026-05-17) opens several market positions per
+signal with comments c2_<id>_B1 .. _B4. If the regex does not recognize them,
+resync ignores them and they remain as orphan positions. These tests lock
+that contract.
 """
 
 from executor import _parse_signal_id_from_comment
 
 
 class TestParseSignalIdFromComment:
-    # ── Market inicial (sin sufijo) ──
+    # ── Initial market (no suffix) ──
     def test_market_canal2(self):
         assert _parse_signal_id_from_comment("c2_12015") == ("canal2", 12015)
 
     def test_market_canal1(self):
         assert _parse_signal_id_from_comment("c1_19236") == ("canal1", 19236)
 
-    # ── Doble market legacy ──
-    def test_market_b_doble_market(self):
+    # ── Legacy double market ──
+    def test_market_b_double_market(self):
         assert _parse_signal_id_from_comment("c2_12015_B") == ("canal2", 12015)
 
-    # ── Legs del modo scale_out (el caso NUEVO) ──
+    # ── scale_out mode legs (the NEW case) ──
     def test_scale_out_leg_b1(self):
         assert _parse_signal_id_from_comment("c2_12015_B1") == ("canal2", 12015)
 
@@ -37,27 +37,27 @@ class TestParseSignalIdFromComment:
         assert _parse_signal_id_from_comment("c1_19569_B3") == ("canal1", 19569)
 
     def test_all_scale_out_legs_recognized(self):
-        # Una señal canal2 en scale_out abre el market + B1..B4: las 5 deben
-        # resolver al MISMO signal_id para que el resync las agrupe juntas.
+        # A canal2 signal in scale_out opens market + B1..B4: all 5 must
+        # resolve to the SAME signal_id so resync groups them together.
         comments = ["c2_12015", "c2_12015_B1", "c2_12015_B2",
                     "c2_12015_B3", "c2_12015_B4"]
         for c in comments:
             assert _parse_signal_id_from_comment(c) == ("canal2", 12015), (
-                f"REGRESION: la leg {c!r} del scale_out no se reconoce — "
-                f"el resync la ignoraria y quedaria huerfana."
+                f"REGRESSION: the {c!r} leg of scale_out is not recognized — "
+                f"resync would ignore it and leave it orphaned."
             )
 
     # ── Rescue market ──
     def test_rescue_market(self):
         assert _parse_signal_id_from_comment("c2_12015_rescue") == ("canal2", 12015)
 
-    # ── DCA nuevo (con signal_id) ──
+    # ── New DCA (with signal_id) ──
     def test_dca_new_format(self):
         assert _parse_signal_id_from_comment("DCA_c2_12015_4700.5") == ("canal2", 12015)
 
-    # ── No reconocidos ──
+    # ── Not recognized ──
     def test_dca_old_format_not_parsed(self):
-        # DCA viejo sin signal_id → None (se agrupa por proximidad temporal)
+        # Old DCA without signal_id → None (grouped by temporal proximity)
         assert _parse_signal_id_from_comment("DCA_4700.5") is None
 
     def test_garbage_comment(self):

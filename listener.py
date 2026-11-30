@@ -1,15 +1,15 @@
 """
-Handlers de Telethon para Canal 1 y Canal 2.
+Telethon handlers for Channel 1 and Channel 2.
 
-Canal 2 flujo:
-  NewMessage (sin reply)  → señal inicial → mercado inmediato
-  MessageEdited           → añade rango/TPs/SL → coloca límites DCA
-  NewMessage (con reply)  → mensaje de gestión → acción
+Channel 2 flow:
+  NewMessage (without reply)  → initial signal → immediate market order
+  MessageEdited               → adds range/TPs/SL → places DCA limits
+  NewMessage (with reply)     → management message → action
 
-Canal 1 flujo:
-  NewMessage sticker      → mercado inmediato (dirección por file_id)
-  NewMessage texto        → añade rango/TPs/SL → coloca límites DCA
-  NewMessage (con reply)  → mensaje de gestión → acción
+Channel 1 flow:
+  NewMessage sticker          → immediate market order (direction by file_id)
+  NewMessage text             → adds range/TPs/SL → places DCA limits
+  NewMessage (with reply)     → management message → action
 """
 
 import asyncio
@@ -19,6 +19,7 @@ from telethon import TelegramClient, events
 
 import config
 import executor
+import ai_intent
 import journal
 import logger
 import dca_monitor
@@ -43,13 +44,13 @@ from market_context import compute_market_context
 
 
 def _sig_id(signal: Signal) -> str:
-    """Identificador único para journal. Mismo formato que state._key()."""
+    """Unique identifier for the journal. Same format as state._key()."""
     return f"{signal.channel}_{signal.message_id}"
 
 
 def _log_strategy_snapshot(signal: Signal, *, num_entries: int | None = None,
                            time_stop_min: int | None = None):
-    """Registra la config efectiva de la senal para analisis posterior."""
+    """Logs the effective config of the signal for later analysis."""
     try:
         journal.event(
             _sig_id(signal), "strategy_snapshot",
@@ -68,17 +69,17 @@ def _log_strategy_snapshot(signal: Signal, *, num_entries: int | None = None,
 
 
 def _realized_pl(signal: Signal):
-    """Best-effort: PnL realizado de los tickets de esta señal vía MT5 history_deals.
+    """Best-effort: realized PnL of this signal's tickets via MT5 history_deals.
 
-    Devuelve float o None si no se puede calcular. Usado por finalize_trade
-    para registrar el PnL final cuando la señal cierra.
+    Returns a float or None if it cannot be calculated. Used by finalize_trade
+    to record the final PnL when the signal closes.
 
-    Implementación: consulta por `position=ticket` en lugar de ventana temporal.
-    En MT5, el ticket del deal de apertura se convierte en position_id, y
-    history_deals_get(position=...) devuelve TODOS los deals (apertura+cierre)
-    de esa posición sin depender de timezone. Esto evita el bug de naive UTC
-    vs local time que dejaba la ventana desfasada y devolvía lista vacía
-    (los deals canal2_40/46 del 2026-04-23 quedaron con pnl=None por esto).
+    Implementation: query by `position=ticket` instead of a time window.
+    In MT5, the ticket of the opening deal becomes position_id, and
+    history_deals_get(position=...) returns ALL deals (open+close) for that
+    position regardless of timezone. This avoids the naive UTC vs local time
+    bug that left the window offset and returned an empty list
+    (the canal2_40/46 deals from 2026-04-23 ended up with pnl=None because of it).
     """
     try:
         import MetaTrader5 as mt5
@@ -92,37 +93,37 @@ def _realized_pl(signal: Signal):
             if not deals:
                 continue
             for d in deals:
-                # Filtro defensivo por magic: si por algún error el ticket
-                # estuviera reciclado, descartamos deals ajenos.
+                # Defensive magic filter: if the ticket were recycled due to
+                # some error, discard deals belonging to other signals.
                 if d.magic == signal.magic:
                     total += d.profit + d.commission + d.swap
                     found_any = True
         return round(total, 2) if found_any else None
     except Exception as e:
-        print(f"[Journal] PnL realizado no calculable: {e}")
+        print(f"[Journal] Realized PnL not calculable: {e}")
         return None
 
 
 async def _finalize_signal(signal: Signal, closed_by: str, notes: str = ""):
-    """Cierra el trade en el journal con la información disponible.
+    """Closes the trade in the journal with the available information.
 
-    Se llama cuando la señal pasa a status="closed" por una vía conocida
-    (CLOSE_ALL, SL hit detectado, time-stop legacy). El PnL se intenta
-    calcular vía MT5 history_deals; si falla, queda None y se podrá
-    completar manualmente con el JSONL.
+    Called when the signal moves to status="closed" through a known path
+    (CLOSE_ALL, detected SL hit, legacy time-stop). PnL is calculated via
+    MT5 history_deals if possible; if that fails it stays None and can be
+    completed manually from the JSONL.
 
-    Antes de finalize_trade emite un evento `pos_summary` con detalle de
-    cada posicion (tipo, tp asignado, P&L individual). Util para diagnostico
-    posterior — especialmente para validar la estrategia double_market.
+    Before finalize_trade it emits a `pos_summary` event with details for
+    each position (type, assigned TP, individual P&L). Useful for later
+    diagnostics — especially for validating the double_market strategy.
     """
     try:
         sig_id = _sig_id(signal)
         now = datetime.utcnow()
         duration_s = (now - signal.timestamp).total_seconds()
-        # Pequeña espera para que el deal de cierre llegue al historial de MT5
+        # Brief wait so the closing deal reaches MT5 history
         await asyncio.sleep(0.5)
 
-        # ── pos_summary: detalle por posicion (tipo + TP asignado + P&L) ──
+        # ── pos_summary: detail per position (type + assigned TP + P&L) ──
         try:
             import MetaTrader5 as _mt5
             is_scale_out = (signal.entry_mode == "scale_out")
@@ -131,13 +132,13 @@ async def _finalize_signal(signal: Signal, closed_by: str, notes: str = ""):
                 if ticket == signal.market_ticket:
                     pos_type = "market_a"
                 elif ticket in signal.extra_market_tickets:
-                    # En scale_out las extra son legs (1 por TP); en legacy
-                    # doble market es la Pos B.
+                    # In scale_out the extras are legs (1 per TP); in legacy
+                    # double market it is Pos B.
                     pos_type = "scale_out_leg" if is_scale_out else "market_b"
                 else:
                     pos_type = "dca"
                 tp_override = signal.tp_overrides.get(ticket)
-                # Sumar P&L del ticket via history_deals
+                # Sum the ticket's P&L via history_deals
                 deals = _mt5.history_deals_get(position=ticket)
                 pl_ticket = sum(d.profit for d in deals) if deals else None
                 close_price = next((d.price for d in (deals or [])
@@ -156,7 +157,7 @@ async def _finalize_signal(signal: Signal, closed_by: str, notes: str = ""):
                           had_double_market=bool(signal.extra_market_tickets)
                                              and not is_scale_out)
         except Exception as e:
-            print(f"[Journal] pos_summary error (no critico): {e}")
+            print(f"[Journal] pos_summary error (non-critical): {e}")
 
         pnl = _realized_pl(signal)
         journal.finalize_trade(
@@ -174,35 +175,59 @@ async def _finalize_signal(signal: Signal, closed_by: str, notes: str = ""):
 
 client = TelegramClient("signal_session", config.TELEGRAM_API_ID, config.TELEGRAM_API_HASH)
 
-# ─── Helper async→sync MT5 ────────────────────────────────────────────────────
+
+# ─── Conditional handler registration ───────────────────────────────────────
+# In AI mode only one channel exists (CANAL_1_ID). CANAL_2_ID=0 disables its
+# handlers. We don't pass empty lists to Telethon: an empty list could be
+# interpreted as "no filter" and fire in ALL chats.
+def _active_chats(*ids: int) -> list[int]:
+    return [i for i in ids if i]
+
+
+def _on_new_message(*ids: int):
+    chats = _active_chats(*ids)
+    return client.on(events.NewMessage(chats=chats)) if chats else (lambda fn: fn)
+
+
+def _on_edited_message(*ids: int):
+    chats = _active_chats(*ids)
+    return client.on(events.MessageEdited(chats=chats)) if chats else (lambda fn: fn)
+
+
+def _on_deleted_message(*ids: int):
+    chats = _active_chats(*ids)
+    return client.on(events.MessageDeleted(chats=chats)) if chats else (lambda fn: fn)
+
+
+# ─── async→sync MT5 helper ────────────────────────────────────────────────────
 
 async def _run(fn, *args, **kwargs):
-    """Ejecuta una función MT5 síncrona en un thread pool."""
+    """Runs a synchronous MT5 function in a thread pool."""
     loop = asyncio.get_event_loop()
     return await loop.run_in_executor(None, lambda: fn(*args, **kwargs))
 
 
-# ─── Notificaciones al usuario por Telegram ───────────────────────────────────
+# ─── Telegram notifications to the user ──────────────────────────────────────
 
-# _notify_peer: legacy (fallback Telethon sin bot token). Mantenido para
-# compatibilidad con test_notifications.py que lo resetea con _ln._notify_peer=None.
+# _notify_peer: legacy (Telethon fallback without a bot token). Kept for
+# compatibility with test_notifications.py, which resets it with _ln._notify_peer=None.
 _notify_peer = None
 
 
 async def notify(text: str):
-    """Envía una notificación al usuario vía Telegram.
+    """Sends a notification to the user via Telegram.
 
-    Si config.TELEGRAM_BOT_TOKEN está configurado, usa el Bot HTTP API:
-    el bot cangrejo manda el mensaje al grupo NOTIFY_CHAT_ID → push real en mobile.
+    If config.TELEGRAM_BOT_TOKEN is set, use the Bot HTTP API:
+    the crab bot sends the message to the NOTIFY_CHAT_ID group → real mobile push.
 
-    Si no hay token (o falla), cae al método legacy con client.send_message()
-    (mensajes propios del usuario no generan push notification).
+    If there is no token (or it fails), fall back to the legacy method with
+    client.send_message() (the user's own messages don't generate a push).
 
-    Nunca lanza excepción: si Telegram falla, registra y continúa.
+    Never raises: if Telegram fails, log it and continue.
 
-    INSTRUMENTACION (2026-05-14): cada intento se loguea al journal como
-    notify_sent (OK) o notify_failed (con error). Permite diagnosticar
-    despues si las notificaciones llegaron sin tener que mirar el cmd vivo.
+    INSTRUMENTATION (2026-05-14): every attempt is logged to the journal as
+    notify_sent (OK) or notify_failed (with the error). This lets us diagnose
+    later whether notifications arrived without watching the live console.
     """
     token = getattr(config, "TELEGRAM_BOT_TOKEN", None)
     text_preview = text[:120].replace("\n", " | ")
@@ -212,15 +237,15 @@ async def notify(text: str):
         import urllib.error
         import json as _json
 
-        # Resolver chat_id: "me" → ID numérico del propio usuario vía Telethon.
-        # El Bot API no entiende "me"; necesita el user_id del destinatario.
+        # Resolve chat_id: "me" → numeric ID of the user via Telethon.
+        # The Bot API doesn't understand "me"; it needs the recipient's user_id.
         chat_id = config.NOTIFY_CHAT_ID
         if isinstance(chat_id, str) and chat_id.strip().lower() == "me":
             try:
                 me = await client.get_me()
                 chat_id = me.id
             except Exception as exc:
-                print(f"[Notify] No se pudo resolver 'me': {exc}")
+                print(f"[Notify] Could not resolve 'me': {exc}")
                 journal.event("bot", "notify_failed",
                               method="bot_api", reason=f"resolve_me: {exc}",
                               text_preview=text_preview)
@@ -251,14 +276,14 @@ async def notify(text: str):
                           status=status, text_preview=text_preview,
                           text_len=len(text))
         except Exception as e:
-            print(f"[Notify] ERROR enviando notificación (Bot API): {e} | texto={text[:80]!r}")
+            print(f"[Notify] ERROR sending notification (Bot API): {e} | text={text[:80]!r}")
             journal.event("bot", "notify_failed",
                           method="bot_api", chat_id=str(chat_id),
                           error=str(e)[:300], text_preview=text_preview,
                           text_len=len(text))
         return
 
-    # Fallback: Telethon del usuario (sin push notification en mobile)
+    # Fallback: user's Telethon (no mobile push notification)
     global _notify_peer
     try:
         if _notify_peer is None:
@@ -272,33 +297,33 @@ async def notify(text: str):
                       text_len=len(text),
                       warning="NO push notification on mobile (telethon fallback)")
     except Exception as e:
-        print(f"[Notify] ERROR enviando notificación (fallback Telethon): {e} | texto={text[:80]!r}")
+        print(f"[Notify] ERROR sending notification (Telethon fallback): {e} | text={text[:80]!r}")
         journal.event("bot", "notify_failed",
                       method="telethon_fallback", error=str(e)[:300],
                       text_preview=text_preview, text_len=len(text))
 
 
-# ─── Notify contextual: decisión ambigua ──────────────────────────────────────
+# ─── Contextual notify: ambiguous decision ───────────────────────────────────
 #
-# Cuando el classifier (Gemini) devuelve una acción no-INFO con confianza
-# 0.5-0.8 (zona ambigua), no aplicamos automáticamente — mandamos al usuario
-# un resumen completo del estado del trade + lo que el trader dice + propuesta
-# de Gemini para que decida. Mobile-friendly, todo en pantalla.
+# When the classifier (Gemini) returns a non-INFO action with confidence
+# 0.5-0.8 (ambiguous zone), we don't apply it automatically — we send the user
+# a full summary of the trade state + what the trader says + Gemini's proposal
+# so they can decide. Mobile-friendly, everything on one screen.
 
 async def notify_ambiguous_decision(signal: "Signal", classification: dict,
                                     raw_text: str):
-    """Resumen contextual al usuario cuando hay duda de qué hacer.
+    """Contextual summary to the user when there's doubt about what to do.
 
-    Recoge un TradeContext fresco (consulta MT5), formatea info clave +
-    quote del mensaje del trader + propuesta de Gemini con su reasoning,
-    y manda por notify(). El bot NO actúa — espera decisión del usuario.
+    Gathers a fresh TradeContext (queries MT5), formats key info +
+    a quote of the trader's message + Gemini's proposal with its reasoning,
+    and sends it via notify(). The bot does NOT act — it waits for the user's decision.
 
-    No bloquea: si Telegram falla, log y continúa.
+    Non-blocking: if Telegram fails, log it and continue.
     """
     try:
         ctx = signal.build_context()
 
-        # Marca TPs hit (precio cruzó en dirección correcta)
+        # Mark hit TPs (price crossed in the favorable direction)
         def _tp_hit_marker(tp_value: float) -> str:
             cur = ctx.current_price
             if cur is None or tp_value is None:
@@ -312,49 +337,49 @@ async def notify_ambiguous_decision(signal: "Signal", classification: dict,
         tps_str = " ".join(
             f"TP{i+1}({tp:.1f}){_tp_hit_marker(tp)}"
             for i, tp in enumerate(ctx.tps[:5])
-        ) if ctx.tps else "(sin TPs)"
+        ) if ctx.tps else "(no TPs)"
 
-        sl_str = f"{ctx.sl:.2f}" if ctx.sl else "(sin SL)"
+        sl_str = f"{ctx.sl:.2f}" if ctx.sl else "(no SL)"
         if ctx.be_armed and ctx.sl is not None:
-            sl_str += " [BE armado]"
+            sl_str += " [BE armed]"
 
         cur_str = f"{ctx.current_price:.2f}" if ctx.current_price else "n/a"
         action = classification.get("action", "?")
         conf = classification.get("confidence", 0)
         reasoning = classification.get("reasoning") or classification.get("_reason") or "-"
 
-        # Trim del mensaje del trader para no inflar
+        # Trim the trader's message so it doesn't inflate
         trader_msg = (raw_text or "").strip().replace("\n\n", "\n")
         if len(trader_msg) > 250:
             trader_msg = trader_msg[:247] + "..."
 
         text = (
-            f"⚠️ DECISIÓN REQUERIDA — {ctx.signal_id}\n"
+            f"⚠️ DECISION REQUIRED — {ctx.signal_id}\n"
             f"\n"
-            f"📊 {ctx.direction} @{ctx.entry_price} (hace {ctx.elapsed_min:.0f} min)\n"
-            f"💰 P&L floating: ${ctx.floating_pnl_total:+.2f}\n"
-            f"🎯 Posiciones: {ctx.n_open} abiertas de {ctx.n_initial} originales\n"
+            f"📊 {ctx.direction} @{ctx.entry_price} ({ctx.elapsed_min:.0f} min ago)\n"
+            f"💰 Floating P&L: ${ctx.floating_pnl_total:+.2f}\n"
+            f"🎯 Positions: {ctx.n_open} open of {ctx.n_initial} original\n"
             f"\n"
             f"📈 TPs: {tps_str}\n"
             f"🛡️ SL: {sl_str}\n"
-            f"📍 Precio actual: {cur_str}\n"
+            f"📍 Current price: {cur_str}\n"
             f"\n"
-            f"💬 Trader dice:\n"
+            f"💬 Trader says:\n"
             f"\"{trader_msg}\"\n"
             f"\n"
-            f"🤖 Gemini propone: {action}\n"
-            f"   Confianza: {conf:.2f} (zona ambigua 0.5-0.8)\n"
-            f"   Razón: {reasoning}\n"
+            f"🤖 Gemini proposes: {action}\n"
+            f"   Confidence: {conf:.2f} (ambiguous zone 0.5-0.8)\n"
+            f"   Reason: {reasoning}\n"
             f"\n"
-            f"❓ Opciones:\n"
-            f"  1️⃣ Cerrar todo ahora → asegurar ${ctx.floating_pnl_total:+.2f}\n"
-            f"  2️⃣ Dejar correr según TPs/SL actuales\n"
-            f"  3️⃣ Mover SL al precio actual ({cur_str}) para asegurar\n"
+            f"❓ Options:\n"
+            f"  1️⃣ Close all now → secure ${ctx.floating_pnl_total:+.2f}\n"
+            f"  2️⃣ Let it run according to current TPs/SL\n"
+            f"  3️⃣ Move SL to the current price ({cur_str}) to secure\n"
             f"\n"
-            f"(Bot NO actuará — decide y ejecuta tú en MT5.\n"
-            f"En próxima fase añadiremos respuesta automática)"
+            f"(Bot will NOT act — you decide and execute in MT5.\n"
+            f"Automatic replies will be added in a future phase)"
         )
-        print(f"[Notify Ambig] enviado resumen para {ctx.signal_id} "
+        print(f"[Notify Ambig] summary sent for {ctx.signal_id} "
               f"action={action} conf={conf:.2f}")
         try:
             journal.event(ctx.signal_id, "ambiguous_decision_notified",
@@ -365,31 +390,31 @@ async def notify_ambiguous_decision(signal: "Signal", classification: dict,
             pass
         await notify(text)
     except Exception as e:
-        print(f"[Notify Ambig] error enviando notify: {e}")
+        print(f"[Notify Ambig] error sending notify: {e}")
 
 
-# ─── Deduplicación de eventos Edit ────────────────────────────────────────────
+# ─── Edit event deduplication ──────────────────────────────────────────────────
 #
-# Telethon a veces emite el mismo MessageEdited más de una vez (mismo
-# message_id, misma edit_date) cuando hay reconexión o latencia. Sin
-# dedup, cada repetición vuelve a llamar al parser y, si los TPs son
-# distintos a los previos (no lo son, pero el bot no lo sabe), reaplica
-# SL/TP innecesariamente. Más grave: si la edición coincide con la
-# llegada del rango, _handle_range_arrival_safety se ejecutaría dos veces
-# (range_safety_applied previene la lógica, pero nos ahorramos el trabajo).
+# Telethon sometimes emits the same MessageEdited more than once (same
+# message_id, same edit_date) after a reconnection or because of latency.
+# Without dedup, every repetition calls the parser again and, if the TPs differ
+# from the previous ones (they don't, but the bot doesn't know that), it applies
+# SL/TP again unnecessarily. Worse: if the edit coincides with the arrival of
+# the range, _handle_range_arrival_safety would run twice
+# (range_safety_applied prevents the logic, but this saves us the work).
 #
-# Clave: (channel, message_id, edit_date_isoformat). Set acotado para no
-# crecer indefinidamente — solo conservamos las últimas N entradas.
+# Key: (channel, message_id, edit_date_isoformat). Bounded set so it doesn't
+# grow indefinitely — only the latest N entries are kept.
 
 _seen_edits: set[tuple] = set()
 _seen_edits_order: list[tuple] = []
 _SEEN_EDITS_MAX = 1000
 
-# ─── Deduplicación de mensajes NUEVOS (poller + event system) ─────────────────
+# ─── New message deduplication (poller + event system) ────────────────────────
 #
-# El poller activo y los handlers de Telethon pueden ver el mismo mensaje
-# nuevo. _new_msg_already_seen garantiza que solo uno de los dos lo procesa.
-# Misma mecánica que _seen_edits pero sin edit_date (los nuevos no la tienen).
+# The active poller and the Telethon handlers can see the same new message.
+# _new_msg_already_seen guarantees that only one of them processes it.
+# Same mechanism as _seen_edits but without edit_date (new messages don't have one).
 
 _seen_new_msg_ids: set[tuple] = set()
 _seen_new_msgs_order: list[tuple] = []
@@ -397,7 +422,7 @@ _SEEN_NEW_MAX = 500
 
 
 def _new_msg_already_seen(channel: str, msg_id: int) -> bool:
-    """True si este mensaje nuevo ya fue despachado. Lo marca como visto si no."""
+    """True if this new message was already dispatched. Marks it as seen otherwise."""
     key = (channel, msg_id)
     if key in _seen_new_msg_ids:
         return True
@@ -410,10 +435,10 @@ def _new_msg_already_seen(channel: str, msg_id: int) -> bool:
 
 
 def _edit_already_seen(channel: str, msg) -> bool:
-    """True si este edit ya fue procesado. Marca como visto si no."""
+    """True if this edit was already processed. Marks it as seen otherwise."""
     edit_date = getattr(msg, "edit_date", None)
     if edit_date is None:
-        return False  # sin edit_date no podemos dedupar — procesa siempre
+        return False  # without edit_date we can't dedup — always process
     key = (channel, msg.id, edit_date.isoformat())
     if key in _seen_edits:
         return True
@@ -425,10 +450,10 @@ def _edit_already_seen(channel: str, msg) -> bool:
     return False
 
 
-# ─── Helpers de configuración por canal ───────────────────────────────────────
+# ─── Per-channel configuration helpers ───────────────────────────────────────
 
 def _num_entries_for_channel(channel: str) -> int:
-    """Número de entradas (market + limits) configurado para este canal."""
+    """Number of entries (market + limits) configured for this channel."""
     if channel == "canal1":
         return config.STRATEGY_C1_NUM_ENTRIES
     return config.STRATEGY_C2_NUM_ENTRIES
@@ -437,118 +462,118 @@ def _num_entries_for_channel(channel: str) -> int:
 # ─── DCA ──────────────────────────────────────────────────────────────────────
 
 async def _place_dca(signal: Signal):
-    """Coloca las entradas adicionales según `entry_mode` de la señal.
+    """Places the additional entries according to the signal's `entry_mode`.
 
-    Estrategias validadas IS/OOS 2026 (analyze_real_price_2026.py):
+    Strategies validated IS/OOS 2026 (analyze_real_price_2026.py):
 
-      • "extremes"  (Canal 1 con rango): solo 1 limit en extremo opuesto.
-                    La 2ª entrada se abre solo si el precio se va en contra.
-                    Validado: $+1187 IS / $+1509 OOS (DT Investing).
+      • "extremes"  (Channel 1 with a range): only 1 limit at the opposite extreme.
+                    The 2nd entry opens only if price moves against us.
+                    Validated: $+1187 IS / $+1509 OOS (DT Investing).
 
-      • "intra_dca" (Canal 2): N-1 limits equiespaciados dentro del rango.
-                    El monitor los abre como market cuando el precio los toca.
-                    Validado: $+901 IS / $+611 OOS con BE@TP1 (Gold Standard).
+      • "intra_dca" (Channel 2): N-1 evenly spaced limits within the range.
+                    The monitor opens them as market orders when price touches them.
+                    Validated: $+901 IS / $+611 OOS with BE@TP1 (Gold Standard).
 
-      • "market_only" o sin rango: no coloca DCA. Solo arranca monitor si
-                                   time_stop o BE están configurados.
+      • "market_only" or no range: no DCA is placed. The monitor only starts if
+                                   time_stop or BE is configured.
 
-    El monitor también vigila BE move (mover SL→entry al tocar TP_be) y
-    time-stop (cierre forzoso si no se ha tocado TP1 en N min).
+    The monitor also watches the BE move (move SL→entry when TP_be is hit) and
+    the time-stop (forced close if TP1 hasn't been hit within N min).
 
-    IMPORTANTE — race condition: esta función puede ser llamada simultáneamente
-    desde el edit handler y el reply handler (canal 2). Fijamos dca_placed=True
-    de forma SÍNCRONA antes de cualquier `await` para que si dos corrutinas
-    llegan a la vez, solo la primera prosiga y la segunda retorne inmediatamente.
-    (asyncio es single-thread cooperativo: lo que ocurre antes del primer await
-    es atómico desde el punto de vista de otras corrutinas.)
+    IMPORTANT — race condition: this function can be called simultaneously from
+    the edit handler and the reply handler (Channel 2). We set dca_placed=True
+    SYNCHRONOUSLY before any `await` so that if two coroutines arrive at once,
+    only the first one proceeds and the second returns immediately.
+    (asyncio is cooperatively single-threaded: what happens before the first await
+    is atomic from the point of view of other coroutines.)
     """
     if signal.dca_placed:
         return
-    signal.dca_placed = True  # ← ATÓMICO: antes de cualquier await
+    signal.dca_placed = True  # ← ATOMIC: before any await
 
     needs_monitor_anyway = (
         signal.time_stop_at is not None or signal.be_at_tp_index is not None
     )
 
-    # Sin rango: nada que escalonar. Arranca monitor solo si BE/time-stop activos.
+    # No range: nothing to stagger. Start the monitor only if BE/time-stop is active.
     if signal.range_low is None:
         if needs_monitor_anyway:
-            print(f"[DCA Monitor] Sin rango. Monitor solo para BE/time-stop "
+            print(f"[DCA Monitor] No range. Monitor only for BE/time-stop "
                   f"(be@idx={signal.be_at_tp_index}, ts={signal.time_stop_at})")
             dca_monitor.start(signal, [])
         return
 
-    # Lee el precio real del market inicial (filtra niveles adversos)
+    # Read the actual price of the initial market order (filters adverse levels)
     entry = await _run(executor.entry_price, signal.market_ticket) if signal.market_ticket else None
 
-    # Determina niveles según entry_mode
+    # Determine levels according to entry_mode
     mode = signal.entry_mode or "market_only"
 
     if mode == "extremes":
         far = far_extreme_price(signal.direction, signal.range_low, signal.range_high)
-        # Solo añadimos el extremo lejano si el entry no está ya allí
+        # Only add the far extreme if the entry isn't already there
         if entry is not None:
             adverse = (signal.direction == "BUY" and far < entry) or \
                       (signal.direction == "SELL" and far > entry)
             levels = [far] if adverse else []
         else:
             levels = [far]
-        kind_label = "EXTREMES (1 limit en extremo opuesto)"
+        kind_label = "EXTREMES (1 limit at the opposite extreme)"
 
     elif mode == "intra_dca":
         n_entries = _num_entries_for_channel(signal.channel)
-        # ── NO capar n_entries por len(signal.tps) ───────────────────────
-        # Cambio 2026-05-15 (Commit C reestructuracion DCA):
-        # ANTES capeabamos n_entries al numero de TPs reales del canal para
-        # "evitar posiciones con TP duplicado". PERO el canal manda los TPs
-        # en oleadas (primero TP1 solo, luego los 5 completos). Si capamos
-        # cuando solo hay 1 TP -> calculamos 0 DCAs -> cuando llegan los TPs
-        # completos los niveles ya estan congelados. canal2_12379 perdio
-        # -$16.49 asi (1 TP -> 0 DCAs -> SL completo sin promediar).
+        # ── DO NOT cap n_entries by len(signal.tps) ───────────────────────────
+        # Change 2026-05-15 (Commit C DCA restructuring):
+        # BEFORE we capped n_entries to the actual number of TPs from the channel
+        # to "avoid positions with a duplicate TP". BUT the channel sends TPs in
+        # waves (first TP1 alone, then all 5). If we capped when only 1 TP was
+        # present -> we calculated 0 DCAs -> once the full TPs arrived the levels
+        # were already frozen. canal2_12379 lost -$16.49 that way
+        # (1 TP -> 0 DCAs -> full SL with no averaging).
         #
-        # AHORA: calculamos SIEMPRE los n_entries completos. El monitor
-        # gestiona los TPs faltantes con el guard dca_deferred_dup_tp, que
-        # ahora tiene timeout (si tras Xs no llegan mas TPs, abre igual con
-        # el ultimo TP disponible — duplicado aceptable vs perder el DCA).
+        # NOW: we ALWAYS calculate the full n_entries. The monitor handles missing
+        # TPs with the dca_deferred_dup_tp guard, which now has a timeout
+        # (if no more TPs arrive after Xs, it still opens with the last available
+        # TP — a duplicate is preferable to losing the DCA).
         levels = dca_equispaced_prices(
             signal.direction, signal.range_low, signal.range_high,
             n_entries, entry_price=entry,
         )
-        kind_label = f"INTRA-DCA ({n_entries} entradas equiespaciadas, ch={signal.channel})"
+        kind_label = f"INTRA-DCA ({n_entries} evenly spaced entries, ch={signal.channel})"
 
-    else:  # market_only o fallback desconocido
+    else:  # market_only or unknown fallback
         levels = []
-        kind_label = "MARKET-ONLY (sin DCA)"
+        kind_label = "MARKET-ONLY (no DCA)"
 
     if not levels and not needs_monitor_anyway:
-        print(f"[DCA Monitor] {kind_label}: sin niveles adversos "
-              f"(entry={entry}, rango={signal.range_low}-{signal.range_high}). "
-              f"Sin BE/TS configurados → no arranca monitor.")
+        print(f"[DCA Monitor] {kind_label}: no adverse levels "
+              f"(entry={entry}, range={signal.range_low}-{signal.range_high}). "
+              f"No BE/TS configured → monitor not started.")
         return
 
-    print(f"[DCA Monitor] {kind_label} | Entry={entry} | Niveles: {levels} "
+    print(f"[DCA Monitor] {kind_label} | Entry={entry} | Levels: {levels} "
           f"| time_stop={signal.time_stop_at} | be_at_tp_idx={signal.be_at_tp_index}")
     dca_monitor.start(signal, levels)
 
 
 async def _open_extra_legs(sig: Signal, msg_id: int) -> None:
-    """Abre las posiciones market ADICIONALES a la inicial, segun el modo.
+    """Opens ADDITIONAL market positions beyond the initial one, depending on the mode.
 
-    Modo "scale_out" (semana de prueba 2026-05-17): abre N-1 posiciones
-    market extra de golpe (N = STRATEGY_Cx_NUM_ENTRIES), todas a LOT_SIZE,
-    SIN tp_override. El escalonado normal de _apply_sl_tp asigna pos k -> TPk
-    => una posicion por TP, que se cierran en parciales segun el precio
-    toca cada TP. Sin DCA, sin Pos B con override.
+    "scale_out" mode (test week 2026-05-17): opens N-1 extra market positions
+    at once (N = STRATEGY_Cx_NUM_ENTRIES), all at LOT_SIZE, with NO tp_override.
+    The normal staggering in _apply_sl_tp assigns position k -> TPk
+    => one position per TP, closed in partials as price touches each TP.
+    No DCA, no Pos B with an override.
 
-    Modo legacy "doble market" (STRATEGY_DOUBLE_MARKET_ENABLED): 1 sola
-    posicion extra (Pos B) con TP override a STRATEGY_DOUBLE_MARKET_TP_INDEX.
+    Legacy "double market" mode (STRATEGY_DOUBLE_MARKET_ENABLED): a single
+    extra position (Pos B) with a TP override to STRATEGY_DOUBLE_MARKET_TP_INDEX.
 
-    Se llama justo tras abrir el market inicial, antes de que lleguen los
-    niveles: las legs abren "desnudas" y _apply_sl_tp les pone SL/TP al
-    llegar el rango (mismo patron que el market inicial).
+    Called right after opening the initial market order, before the levels arrive:
+    the legs open "naked" and _apply_sl_tp sets their SL/TP when the range arrives
+    (same pattern as the initial market order).
 
-    El modo se lee de config (no de sig.entry_mode) porque en canal 1 el
-    entry_mode aun no esta fijado en este punto del flujo.
+    The mode is read from config (not sig.entry_mode) because in Channel 1 the
+    entry_mode is not yet set at this point in the flow.
     """
     channel = sig.channel
     entry_mode = (config.STRATEGY_C1_ENTRY_MODE if channel == "canal1"
@@ -557,18 +582,18 @@ async def _open_extra_legs(sig: Signal, msg_id: int) -> None:
     cprefix = "c1" if channel == "canal1" else "c2"
     sig_id = _sig_id(sig)
 
-    # ── Modo scale_out: N-1 legs market, escalonado natural (sin override) ──
+    # ── scale_out mode: N-1 market legs, natural staggering (no override) ──
     if entry_mode == "scale_out":
         n_legs = _num_entries_for_channel(channel)
         opened = 0
         n_attempted = max(0, n_legs - 1)
-        for n in range(1, n_legs):   # n = 1..N-1 (la leg 0 es el market inicial)
+        for n in range(1, n_legs):   # n = 1..N-1 (leg 0 is the initial market order)
             result = await _run(executor.open_market_with_fill, sig.direction,
                                 config.LOT_SIZE, None, None,
                                 f"{cprefix}_{msg_id}_B{n}", magic)
             if not result:
                 journal.event(sig_id, "scale_out_leg_fill_failed", leg=n)
-                print(f"[{channel}] Scale-out leg B{n} FALLO")
+                print(f"[{channel}] Scale-out leg B{n} FAILED")
                 continue
             ticket_l, fill_l = result
             sig.extra_market_tickets.append(ticket_l)
@@ -577,17 +602,17 @@ async def _open_extra_legs(sig: Signal, msg_id: int) -> None:
             journal.event(sig_id, "scale_out_leg_filled",
                           ticket=ticket_l, price=fill_l, leg=n,
                           fill_a=sig.market_fill_price)
-        print(f"[{channel}] Scale-out: {opened + 1}/{n_legs} posiciones market "
-              f"abiertas (1 inicial + {opened} legs), TPs escalonados")
+        print(f"[{channel}] Scale-out: {opened + 1}/{n_legs} market positions "
+              f"opened (1 initial + {opened} legs), staggered TPs")
 
-        # C1 (Batch C): si faltaron legs por fallo de fill, emitir anomaly
-        # según severidad. Antes solo se logueaban los `*_fill_failed` por
-        # leg y la señal seguía degenerada en silencio.
+        # C1 (Batch C): if legs were missing due to a fill failure, emit an anomaly
+        # according to severity. Before, only the per-leg `*_fill_failed` events
+        # were logged and the signal stayed degraded silently.
         summary = _scale_out_fill_summary(n_attempted, opened)
         if summary["severity"]:
             journal.anomaly(sig_id, "fill", summary["severity"],
                             f"scale_out partial fill — {opened}/{n_attempted} "
-                            f"legs extra (1 inicial + {opened} de "
+                            f"extra legs (1 initial + {opened} of "
                             f"{n_attempted} extra = {opened+1}/{n_legs} total)",
                             channel=channel,
                             n_legs_expected=n_legs,
@@ -597,7 +622,7 @@ async def _open_extra_legs(sig: Signal, msg_id: int) -> None:
                             fill_ratio=round(summary["fill_ratio"], 2))
         return
 
-    # ── Modo legacy doble market: 1 Pos B con TP override ──
+    # ── Legacy double market mode: 1 Pos B with TP override ──
     if not config.STRATEGY_DOUBLE_MARKET_ENABLED:
         return
 
@@ -607,7 +632,7 @@ async def _open_extra_legs(sig: Signal, msg_id: int) -> None:
     if not result_b:
         journal.event(sig_id, "market_b_fill_failed",
                       reason="executor.open_market returned None")
-        print(f"[{channel}] Market B FAILED — operando solo con Market A")
+        print(f"[{channel}] Market B FAILED — operating with Market A only")
         return
 
     ticket_b, fill_price_b = result_b
@@ -621,39 +646,39 @@ async def _open_extra_legs(sig: Signal, msg_id: int) -> None:
                   fill_a=sig.market_fill_price,
                   spread_a_to_b=(fill_price_b - sig.market_fill_price)
                                  if sig.market_fill_price else None)
-    print(f"[{channel}] Market B abierto: ticket={ticket_b} @ {fill_price_b} "
+    print(f"[{channel}] Market B opened: ticket={ticket_b} @ {fill_price_b} "
           f"(TP override → TP{config.STRATEGY_DOUBLE_MARKET_TP_INDEX + 1})")
 
 
 async def _apply_sl_tp(signal: Signal):
-    """Aplica SL común y TP por posición a TODAS las entradas ya abiertas.
+    """Applies a common SL and per-position TP to ALL entries already open.
 
-    Modos de asignación de TP (delegado a Signal.tp_for_position):
-      - target_tp_index None: ESCALONADO. Posición i → tps[i] (market→TP1,
-        DCA1→TP2, etc.), con cap opcional por max_tp_index.
-      - target_tp_index N: TODAS las posiciones cierran al mismo TP fijo.
-      - tp_overrides[ticket]: override per-ticket (usado por rescue_market
-        y double_market para asignar TP especifico).
+    TP assignment modes (delegated to Signal.tp_for_position):
+      - target_tp_index None: STAGGERED. Position i → tps[i] (market→TP1,
+        DCA1→TP2, etc.), with an optional cap via max_tp_index.
+      - target_tp_index N: ALL positions close at the same fixed TP.
+      - tp_overrides[ticket]: per-ticket override (used by rescue_market
+        and double_market to assign a specific TP).
 
-    SL: si BE ya está armado (signal.be_armed=True), preserva el BE de cada
-    ticket (SL = su propio entry) en vez de re-aplicar signal.sl del proveedor.
-    Sin esto, cada vez que llega un edit del canal con TPs/SL nuevos, _apply_sl_tp
-    DESHACIA el BE retrocediendo SL al del proveedor (visto sesion 2026-05-12).
+    SL: if BE is already armed (signal.be_armed=True), preserve each ticket's BE
+    (SL = its own entry) instead of re-applying the provider's signal.sl.
+    Without this, every time a channel edit arrives with new TPs/SL, _apply_sl_tp
+    UNDID the BE by moving SL back to the provider's value (seen in the 2026-05-12 session).
 
-    TP PERSECUCION (commit 2026-05-15): si el precio actual ya paso el TP
-    objetivo de una posicion, MT5 rechazaria ese TP con 10016 (lado
-    equivocado). En vez de insistir 600 veces (caso real canal2_12405,
-    pos quedo sin TP y cerro en BE=$0 mientras el precio hacia TP5):
-      - si hay un TP mas alto AUN por delante del precio → usar ese
-        (la posicion persigue un objetivo mas ambicioso).
-      - si el precio ya paso TODOS los TPs → cerrar la pos a mercado
-        (cobra el precio actual, mejor que cualquier TP).
+    TP CHASING (commit 2026-05-15): if the current price has already passed a
+    position's target TP, MT5 would reject that TP with error 10016 (wrong side).
+    Instead of retrying 600 times (real case canal2_12405: the position ended up
+    without a TP and closed at BE=$0 while price was heading to TP5):
+      - if there is a higher TP STILL ahead of price → use that one
+        (the position chases a more ambitious target).
+      - if price has passed ALL TPs → close the position at market
+        (capture the current price, better than any TP).
 
-    Cada modify va por la cola con reintentos tick-a-tick."""
+    Each modify goes through the queue with tick-by-tick retries."""
     if signal.sl is None and not signal.tps:
         return
 
-    # Tick actual + stops_level — para la logica de persecucion de TP.
+    # Current tick + stops_level — for the TP chasing logic.
     tick = None
     min_dist = 0.30
     try:
@@ -667,7 +692,7 @@ async def _apply_sl_tp(signal: Signal):
     direction = signal.direction
 
     for i, t in enumerate(signal.all_filled_tickets):
-        # TP segun override o escalonado
+        # TP according to override or staggered assignment
         if t in signal.tp_overrides and signal.tps:
             override_idx = signal.tp_overrides[t]
             override_idx = max(0, min(override_idx, len(signal.tps) - 1))
@@ -675,10 +700,10 @@ async def _apply_sl_tp(signal: Signal):
         else:
             tp_i = signal.tp_for_position(i)
 
-        # ── TP PERSECUCION ───────────────────────────────────────────────
+        # ── TP CHASING ────────────────────────────────────────────────────
         if tp_i is not None and tick is not None and signal.tps:
             if direction == "BUY":
-                # TP valido si esta a > min_dist por encima del bid actual
+                # Valid TP if it is > min_dist above the current bid
                 tp_valido = tp_i > tick.bid + min_dist
                 tps_por_delante = [tp for tp in signal.tps
                                    if tp > tick.bid + min_dist]
@@ -693,53 +718,53 @@ async def _apply_sl_tp(signal: Signal):
 
             if not tp_valido:
                 if next_tp is not None:
-                    # Perseguir: usar el TP mas ambicioso aun por delante
-                    print(f"[TP-chase] #{t}: precio {cur_price:.2f} ya paso "
-                          f"TP={tp_i} → persigo TP por delante = {next_tp}")
+                    # Chase: use the most ambitious TP still ahead of price
+                    print(f"[TP-chase] #{t}: price {cur_price:.2f} already passed "
+                          f"TP={tp_i} → chasing ahead TP = {next_tp}")
                     journal.event(_sig_id(signal), "tp_chase_advanced",
                                   ticket=t, old_tp=tp_i, new_tp=next_tp,
                                   current_price=cur_price, direction=direction)
                     tp_i = next_tp
                 else:
-                    # El precio paso el ultimo TP CONOCIDO. Pero ¿es la lista
-                    # COMPLETA o el canal aun va a mandar mas TPs?
+                    # Price passed the last KNOWN TP. But is the list
+                    # COMPLETE, or will the channel send more TPs?
                     #
-                    # Fix 2026-05-16 (punto 3 capa B): el canal manda TPs en
-                    # oleadas. Cerrar a mercado en cuanto se pasa el ultimo TP
-                    # conocido es prematuro si la lista esta incompleta.
-                    # Caso real canal2_12513: cerro 2 markets con [4529] solo.
+                    # Fix 2026-05-16 (point 3, layer B): the channel sends TPs in
+                    # waves. Closing at market as soon as the last known TP is
+                    # passed is premature if the list is incomplete.
+                    # Real case canal2_12513: it closed 2 markets with just [4529].
                     #
-                    # Solo cerramos a mercado si la lista parece DEFINITIVA:
-                    #   - NO son TPs del predictor (levels_predicted=False), Y
-                    #   - hay >=4 TPs (el canal 2 manda 4-5; con 4+ asumimos
-                    #     lista razonablemente completa).
-                    # Si la lista parece incompleta → NO cerrar: dejar SL
-                    # protector trailing y esperar los TPs que faltan (el
-                    # tp_chase los recogera en la proxima llamada).
+                    # We only close at market if the list looks DEFINITIVE:
+                    #   - they are NOT predictor TPs (levels_predicted=False), AND
+                    #   - there are >=4 TPs (Channel 2 sends 4-5; with 4+ we assume
+                    #     the list is reasonably complete).
+                    # If the list looks incomplete → DO NOT close: leave the trailing
+                    # protective SL and wait for the missing TPs (tp_chase will
+                    # pick them up on the next call).
                     lista_completa = (not signal.levels_predicted
                                       and len(signal.tps) >= 4)
                     if lista_completa:
-                        print(f"[TP-chase] #{t}: precio {cur_price:.2f} paso TODOS "
-                              f"los TPs (lista completa {len(signal.tps)} TPs) "
-                              f"→ cierre a mercado")
+                        print(f"[TP-chase] #{t}: price {cur_price:.2f} passed ALL "
+                              f"TPs (complete list of {len(signal.tps)} TPs) "
+                              f"→ closing at market")
                         journal.event(_sig_id(signal), "tp_chase_close_market",
                                       ticket=t, last_tp_objetivo=tp_i,
                                       current_price=cur_price, direction=direction,
                                       tps=list(signal.tps))
                         pending_actions.enqueue_close_position(
                             signal, t,
-                            label=f"TP_CHASE_CLOSE #{t} (precio paso todos los TPs)")
-                        continue  # no encolar modify — ya cerramos esta pos
+                            label=f"TP_CHASE_CLOSE #{t} (price passed all TPs)")
+                        continue  # don't enqueue modify — this position is already closed
                     else:
-                        # Lista incompleta → trailing protector + esperar
+                        # Incomplete list → protective trailing + wait
                         if direction == "BUY":
                             trailing_sl = round(tick.bid - min_dist - 0.5, 2)
                         else:
                             trailing_sl = round(tick.ask + min_dist + 0.5, 2)
-                        print(f"[TP-chase] #{t}: precio paso ultimo TP conocido "
-                              f"pero lista INCOMPLETA ({len(signal.tps)} TPs, "
-                              f"predicted={signal.levels_predicted}) → NO cierro, "
-                              f"SL trailing {trailing_sl} + espero mas TPs")
+                        print(f"[TP-chase] #{t}: price passed last known TP "
+                              f"but list INCOMPLETE ({len(signal.tps)} TPs, "
+                              f"predicted={signal.levels_predicted}) → NOT closing, "
+                              f"trailing SL {trailing_sl} + waiting for more TPs")
                         journal.event(_sig_id(signal), "tp_chase_hold_incomplete",
                                       ticket=t, current_price=cur_price,
                                       n_tps=len(signal.tps),
@@ -747,14 +772,14 @@ async def _apply_sl_tp(signal: Signal):
                                       trailing_sl=trailing_sl)
                         pending_actions.enqueue_modify_sl(
                             signal, t, trailing_sl,
-                            label=f"TP_CHASE_TRAIL #{t}→{trailing_sl} (lista TPs incompleta)")
-                        continue  # no encolar el modify normal
+                            label=f"TP_CHASE_TRAIL #{t}→{trailing_sl} (incomplete TP list)")
+                        continue  # don't enqueue the normal modify
 
-        # SL: si BE armado, usar entry de este ticket. Si no, signal.sl.
+        # SL: if BE is armed, use this ticket's entry. Otherwise, signal.sl.
         if signal.be_armed:
             sl_to_apply = await _run(executor.entry_price, t)
             if sl_to_apply is None:
-                # Sin entry legible: aplicar solo TP (no tocar SL existente)
+                # No readable entry: apply TP only (don't touch the existing SL)
                 if tp_i is not None:
                     pending_actions.enqueue_modify_tp(
                         signal, t, tp_i, label=f"TP[{i}]→{tp_i} #{t} (BE preserved)"
@@ -775,59 +800,59 @@ async def _apply_sl_tp(signal: Signal):
             pending_actions.enqueue_modify_tp(signal, t, tp_i, label=f"TP[{i}]→{tp_i} #{t}")
 
 
-# ─── Gestión de señal completa ────────────────────────────────────────────────
+# ─── Full signal management ───────────────────────────────────────────────────
 
 async def _handle_range_arrival_safety(signal: Signal, lo: float, hi: float) -> bool:
-    """Etapa 2 de la lógica layered: decisión al llegar el rango.
+    """Stage 2 of the layered logic: decision when the range arrives.
 
-    Devuelve True si la señal se cerró (caller debe abortar el resto del flow)
-    o False si debe continuar (aplicar SL/TPs y limits).
+    Returns True if the signal was closed (the caller must abort the rest of the flow)
+    or False if it should continue (apply SL/TPs and limits).
 
-    Tolerancia: si |entry - extremo del rango| ≤ STRATEGY_RANGE_TOLERANCE_USD,
-    se trata como A_inside (evita falsos positivos por ruido de spread cuando
-    el entry está apenas fuera del rango — visto en logs reales con 0.45$ de
-    diferencia clasificado como B_favorable y aplicando lógica equivocada).
+    Tolerance: if |entry - range extreme| ≤ STRATEGY_RANGE_TOLERANCE_USD,
+    treat it as A_inside (avoids false positives from spread noise when the entry
+    is just outside the range — seen in real logs with a $0.45 difference
+    classified as B_favorable and applying the wrong logic).
 
-    Casos:
-      A_inside     → continuar normal (return False).
-      B_favorable  → continuar normal: los limits del DCA quedan al lado adverso
-                     (filtrados por entry_price en _place_dca), listos para
-                     promediar si el precio retrocede al rango.
-      C_adverse    → aplicar `signal.adverse_action`:
-        - rescue_market      → mantener market original + abrir un market nuevo
-                                en precio actual (entrada óptima de rescate);
-                                SL común; el rescue recibe el ÚLTIMO TP via
-                                tp_overrides (mejor entrada → mayor recorrido).
-                                ⭐ Default consensuado.
-        - close              → cerrar market + cancelar pending. No DCA. (legacy)
-        - hold_with_limits   → mantener market y abre limits del rango
-        - hold_no_limits     → mantener market sin DCA. SL del proveedor.
-        - hold_sl_to_extreme → mantener market con SL movido al extremo
+    Cases:
+      A_inside     → continue normally (return False).
+      B_favorable  → continue normally: the DCA limits sit on the adverse side
+                     (filtered by entry_price in _place_dca), ready to average
+                     if price pulls back into the range.
+      C_adverse    → apply `signal.adverse_action`:
+        - rescue_market      → keep the original market order + open a new market
+                                order at the current price (optimal rescue entry);
+                                common SL; the rescue gets the LAST TP via
+                                tp_overrides (better entry → larger move).
+                                ⭐ Agreed default.
+        - close              → close the market order + cancel pending. No DCA. (legacy)
+        - hold_with_limits   → keep the market order and open limits from the range
+        - hold_no_limits     → keep the market order with no DCA. Provider's SL.
+        - hold_sl_to_extreme → keep the market order with SL moved to the extreme
     """
     if signal.range_safety_applied:
-        return False  # ya decidido en un edit anterior
+        return False  # already decided in an earlier edit
     signal.range_safety_applied = True
 
     if not signal.market_ticket:
-        return False  # nada que evaluar (no se llegó a abrir market)
+        return False  # nothing to evaluate (no market order was opened)
 
     entry = await _run(executor.entry_price, signal.market_ticket)
     if entry is None:
-        return False  # no podemos evaluar — dejar que el flow normal continúe
+        return False  # can't evaluate — let the normal flow continue
 
-    # Determinar caso A/B/C con tolerancia
+    # Determine case A/B/C with tolerance
     tol = config.STRATEGY_RANGE_TOLERANCE_USD
     if (lo - tol) <= entry <= (hi + tol):
         case = "A_inside"
     else:
         if signal.direction == "BUY":
-            favorable = entry > hi  # entró por encima → ya en profit en BUY
+            favorable = entry > hi  # entered above → already in profit on BUY
         else:  # SELL
-            favorable = entry < lo  # entró por debajo → ya en profit en SELL
+            favorable = entry < lo  # entered below → already in profit on SELL
         case = "B_favorable" if favorable else "C_adverse"
 
-    print(f"[Layered] entry={entry:.2f} rango=[{lo}-{hi}] dir={signal.direction} "
-          f"tol=±{tol} → caso {case}")
+    print(f"[Layered] entry={entry:.2f} range=[{lo}-{hi}] dir={signal.direction} "
+          f"tol=±{tol} → case {case}")
 
     sig_id = _sig_id(signal)
     journal.event(sig_id, "layered_decision",
@@ -836,34 +861,34 @@ async def _handle_range_arrival_safety(signal: Signal, lo: float, hi: float) -> 
     journal.update_trade(sig_id, range_decision=case)
 
     if case in ("A_inside", "B_favorable"):
-        return False  # flujo normal: aplica SL/TP, abre limits del entry_mode
+        return False  # normal flow: apply SL/TP, open entry_mode limits
 
-    # ── Caso C adverso ──
+    # ── Adverse case C ──
     action = signal.adverse_action
 
     if action == "rescue_market":
-        # Mantener el original + abrir nuevo market a precio actual.
-        # El rescue es la entrada óptima (precio adverso = mejor para BUY/SELL).
-        # SL común, TP del rescue = último TP disponible (max recorrido).
+        # Keep the original + open a new market order at the current price.
+        # The rescue is the optimal entry (adverse price = better for BUY/SELL).
+        # Common SL, rescue TP = last available TP (largest potential move).
         try:
             tick = await _run(executor.current_tick)
         except Exception as e:
-            print(f"[Layered] rescue_market: no pude leer tick ({e}) → fallback close")
+            print(f"[Layered] rescue_market: could not read tick ({e}) → fallback close")
             action = "close"
         else:
             current_price = (tick["ask"] if signal.direction == "BUY"
                              else tick["bid"])
-            # Sanity: el precio actual TIENE que ser adverso vs original entry
+            # Sanity: the current price MUST be adverse vs the original entry
             adverse_now = ((signal.direction == "BUY" and current_price < entry)
                            or (signal.direction == "SELL" and current_price > entry))
             if not adverse_now:
-                # Precio ya se movió a favor → no hace falta rescue. PERO el
-                # SL del proveedor está calculado para una entry en el rango,
-                # y NUESTRO entry está desplazado. Si quedó al lado equivocado,
-                # MT5 lo rechazará 27.000 veces y bloqueará el event loop
-                # (visto en sesión 2026-05-06, canal2_12161). Adaptamos:
-                # preservamos la distancia que el trader le dio al SL pero la
-                # aplicamos desde NUESTRO entry desplazado.
+                # Price has already moved favorably → no rescue needed. BUT the
+                # provider's SL was calculated for an entry inside the range,
+                # while OUR entry is displaced. If it ended up on the wrong side,
+                # MT5 will reject it 27,000 times and block the event loop
+                # (seen in the 2026-05-06 session, canal2_12161). We adapt:
+                # preserve the SL distance the trader gave us but apply it from
+                # OUR displaced entry.
                 sl_invalid = (signal.sl is not None and (
                     (signal.direction == "BUY" and signal.sl >= entry) or
                     (signal.direction == "SELL" and signal.sl <= entry)
@@ -871,17 +896,17 @@ async def _handle_range_arrival_safety(signal: Signal, lo: float, hi: float) -> 
                 if sl_invalid:
                     original_sl = signal.sl
                     if signal.direction == "BUY":
-                        # SL del trader estaba bajo el rango → distancia = lo - sl
+                        # Trader's SL was below the range → distance = lo - sl
                         sl_dist = max(0.0, lo - original_sl)
                         new_sl = entry - sl_dist
                     else:  # SELL
-                        # SL del trader estaba sobre el rango → distancia = sl - hi
+                        # Trader's SL was above the range → distance = sl - hi
                         sl_dist = max(0.0, original_sl - hi)
                         new_sl = entry + sl_dist
-                    print(f"[Layered] rescue omitido (precio favorable). SL del "
-                          f"proveedor {original_sl} inválido para entry "
-                          f"{entry:.2f} → adapto a {new_sl:.2f} "
-                          f"(preserva distancia ${sl_dist:.2f})")
+                    print(f"[Layered] rescue skipped (favorable price). Provider SL "
+                          f"{original_sl} invalid for entry "
+                          f"{entry:.2f} → adapted to {new_sl:.2f} "
+                          f"(preserved distance ${sl_dist:.2f})")
                     signal.sl = new_sl
                     journal.event(sig_id, "sl_adapted_for_displaced_entry",
                                   original_sl=original_sl,
@@ -891,10 +916,10 @@ async def _handle_range_arrival_safety(signal: Signal, lo: float, hi: float) -> 
                                   range_low=lo, range_high=hi,
                                   direction=signal.direction)
                 else:
-                    print(f"[Layered] rescue omitido (precio favorable). SL del "
-                          f"proveedor {signal.sl} ya es válido para entry "
-                          f"{entry:.2f} → mantengo.")
-                signal.entry_mode = "market_only"  # sin DCA — solo el original
+                    print(f"[Layered] rescue skipped (favorable price). Provider SL "
+                          f"{signal.sl} is already valid for entry "
+                          f"{entry:.2f} → keeping it.")
+                signal.entry_mode = "market_only"  # no DCA — original only
                 return False
 
             effective_lot = signal.effective_lot
@@ -906,59 +931,59 @@ async def _handle_range_arrival_safety(signal: Signal, lo: float, hi: float) -> 
             )
             if rescue_ticket:
                 signal.dca_tickets.append(rescue_ticket)
-                # Override: rescue ticket → último TP disponible (cuando los
-                # tps reales lleguen, _apply_sl_tp respeta este override).
-                # Usamos un índice grande; _apply_sl_tp lo recortará a len-1.
+                # Override: rescue ticket → last available TP (when the real
+                # TPs arrive, _apply_sl_tp respects this override).
+                # Use a large index; _apply_sl_tp will clamp it to len-1.
                 signal.tp_overrides[rescue_ticket] = 99
-                signal.entry_mode = "market_only"  # NO abrir DCAs adicionales
-                print(f"[Layered] caso C → rescue_market #{rescue_ticket} a "
-                      f"{current_price:.2f} (override TP=último, lot={effective_lot})")
+                signal.entry_mode = "market_only"  # DO NOT open additional DCAs
+                print(f"[Layered] case C → rescue_market #{rescue_ticket} at "
+                      f"{current_price:.2f} (TP override=last, lot={effective_lot})")
                 journal.event(sig_id, "rescue_market_opened",
                               ticket=rescue_ticket, price=current_price,
                               original_entry=entry, original_ticket=signal.market_ticket,
                               tp_override="last")
-                return False  # flujo normal aplica SL/TP a ambos tickets
+                return False  # normal flow applies SL/TP to both tickets
             else:
-                print(f"[Layered] rescue_market: open_market falló → fallback close")
+                print(f"[Layered] rescue_market: open_market failed → fallback close")
                 journal.event(sig_id, "rescue_market_failed",
                               reason="open_market returned None")
                 action = "close"
 
     if action == "close":
-        print(f"[Layered] caso C → close market {signal.market_ticket}")
+        print(f"[Layered] case C → close market {signal.market_ticket}")
         pending_actions.enqueue_close_position(
             signal, signal.market_ticket,
-            label=f"layered C close: entry {entry:.2f} fuera de [{lo}-{hi}]"
+            label=f"layered C close: entry {entry:.2f} outside [{lo}-{hi}]"
         )
         for t in signal.pending_tickets:
             pending_actions.enqueue_cancel_pending(
                 signal, t, label=f"layered C close pend #{t}"
             )
         signal.status = "closed"
-        signal.dca_placed = True  # evita que _place_dca arranque monitor
+        signal.dca_placed = True  # prevents _place_dca from starting the monitor
         return True
 
     elif action == "hold_with_limits":
-        print(f"[Layered] caso C → hold + limits ({signal.entry_mode})")
-        return False  # flujo normal aplica SL/TP y abre limits
+        print(f"[Layered] case C → hold + limits ({signal.entry_mode})")
+        return False  # normal flow applies SL/TP and opens limits
 
     elif action == "hold_no_limits":
-        print(f"[Layered] caso C → hold sin limits")
-        signal.entry_mode = "market_only"  # bloquea DCA en _place_dca
-        return False  # SL/TP del proveedor se aplican normal
+        print(f"[Layered] case C → hold without limits")
+        signal.entry_mode = "market_only"  # blocks DCA in _place_dca
+        return False  # provider's SL/TP are applied normally
 
     elif action == "hold_sl_to_extreme":
-        # Extremo del rango más cercano al precio (BUY adverso → range_low,
-        # SELL adverso → range_high). Sobrescribe el SL del proveedor.
+        # Range extreme closest to price (adverse BUY → range_low,
+        # adverse SELL → range_high). Overrides the provider's SL.
         extreme_sl = lo if signal.direction == "BUY" else hi
-        print(f"[Layered] caso C → hold con SL→extremo {extreme_sl} (overrides "
+        print(f"[Layered] case C → hold with SL→extreme {extreme_sl} (overrides "
               f"provider {signal.sl})")
         signal.sl = extreme_sl
-        signal.entry_mode = "market_only"  # sin DCA
+        signal.entry_mode = "market_only"  # no DCA
         return False
 
     else:
-        print(f"[Layered] adverse_action desconocido '{action}' → caso close (fallback)")
+        print(f"[Layered] unknown adverse_action '{action}' → close case (fallback)")
         pending_actions.enqueue_close_position(
             signal, signal.market_ticket,
             label=f"layered C unknown action {action}: entry {entry:.2f}"
@@ -976,11 +1001,11 @@ async def _update_signal_from_parsed(signal: Signal, parsed: dict,
     if "range" in parsed and signal.range_low is None:
         lo, hi = parsed["range"]
 
-        # ── VALIDACION RANGE vs ENTRY (anti-typo del canal) ──────────────
-        # Caso real canal2_12338 (sesion 2026-05-13): canal mando range
-        # 4780-4785 para SELL @ 4680.41 (typo de +100$). Sin esta guard,
-        # el predictor genera TPs/SL del lado equivocado y MT5 rechaza
-        # 357 veces hasta el cap.
+        # ── RANGE vs ENTRY VALIDATION (anti-typo from the channel) ───────────
+        # Real case canal2_12338 (2026-05-13 session): the channel sent a range
+        # of 4780-4785 for SELL @ 4680.41 (a +$100 typo). Without this guard,
+        # the predictor generates TPs/SL on the wrong side and MT5 rejects them
+        # 357 times until the cap.
         entry_for_range = signal.market_fill_price
         range_validation = None
         if entry_for_range is not None:
@@ -988,8 +1013,8 @@ async def _update_signal_from_parsed(signal: Signal, parsed: dict,
                 signal.direction, entry_for_range, lo, hi)
 
         if range_validation is not None and not range_validation["ok"]:
-            # Range absurdo: NO aplicar, marcar pending, pero SI poner SL
-            # provisional desde entry para no dejar la posicion descubierta.
+            # Absurd range: DO NOT apply it, mark pending, but DO set a
+            # provisional SL from the entry so the position isn't left uncovered.
             print(f"[Validator] ⚠ {sig_id}: RANGE rechazado — {range_validation['reason']}")
             journal.event(sig_id, "range_rejected_inconsistent",
                           received_range_low=lo, received_range_high=hi,
@@ -998,7 +1023,7 @@ async def _update_signal_from_parsed(signal: Signal, parsed: dict,
                           min_dist_usd=range_validation["min_dist_usd"],
                           reason=range_validation["reason"])
 
-            # SL protector desde entry (operacion no queda descubierta)
+            # Protective SL from entry (trade isn't left uncovered)
             sl_was_none = signal.sl is None
             if sl_was_none:
                 provisional_sl = predict_sl_from_entry(
@@ -1009,11 +1034,11 @@ async def _update_signal_from_parsed(signal: Signal, parsed: dict,
                               sl=provisional_sl,
                               entry=entry_for_range,
                               reason="range_rejected_inconsistent")
-                print(f"[Validator] SL protector desde entry: {provisional_sl} "
-                      f"(entry={entry_for_range}, direccion={signal.direction})")
+                print(f"[Validator] protective SL from entry: {provisional_sl} "
+                      f"(entry={entry_for_range}, direction={signal.direction})")
                 sltp_changed = True
 
-            # Marcar pending_correction (mismo mecanismo que SL/TPs)
+            # Mark pending_correction (same mechanism as SL/TPs)
             signal.pending_correction = {
                 "since_utc": datetime.utcnow().isoformat(timespec="seconds"),
                 "field": "range",
@@ -1024,24 +1049,24 @@ async def _update_signal_from_parsed(signal: Signal, parsed: dict,
                 "notified_urgent": False,
             }
 
-            # Notify INFO al usuario
+            # Send an INFO notification to the user
             try:
                 asyncio.create_task(notify(
-                    f"⚠ {sig_id}: range del canal incoherente RECHAZADO\n"
+                    f"⚠ {sig_id}: inconsistent channel range REJECTED\n"
                     f"\n"
-                    f"Direccion: {signal.direction}  Entry: {entry_for_range}\n"
-                    f"Range recibido: [{lo}-{hi}] (a {range_validation['min_dist_usd']:.0f}$ del entry)\n"
+                    f"Direction: {signal.direction}  Entry: {entry_for_range}\n"
+                    f"Range received: [{lo}-{hi}] ({range_validation['min_dist_usd']:.0f}$ from entry)\n"
                     f"\n"
-                    f"Bot NO usa este range para predictor.\n"
-                    f"SL protector aplicado: {signal.sl} (desde entry).\n"
-                    f"Esperando correccion del canal o TPs/SL coherentes.\n"
-                    f"Si no llega en 60s recibiras URGENT."
+                    f"Bot is NOT using this range for prediction.\n"
+                    f"Protective SL applied: {signal.sl} (from entry).\n"
+                    f"Waiting for a channel correction or consistent TPs/SL.\n"
+                    f"If it doesn't arrive within 60s you'll receive an URGENT alert."
                 ))
             except Exception:
                 pass
-            # NO continuar con range_arrived ni layered_decision ni predictor
-            # Salimos del bloque "range" pero seguimos procesando tps/sl
-            # del parsed que vengan en este mismo edit (validador maneja).
+            # Do NOT continue with range_arrived, layered_decision or predictor.
+            # Exit the "range" block but keep processing any tps/sl from the parsed
+            # data in this same edit (the validator handles that).
         else:
             signal.range_low, signal.range_high = lo, hi
 
@@ -1057,14 +1082,14 @@ async def _update_signal_from_parsed(signal: Signal, parsed: dict,
                                  range_delay_sec=round(range_delay_sec, 1),
                                  range_low=lo, range_high=hi)
 
-            # ── ETAPA 2 layered: decisión al llegar el rango ──
+            # ── Layered stage 2: decision when the range arrives ──
             closed = await _handle_range_arrival_safety(signal, lo, hi)
             if closed:
                 await _finalize_signal(signal, closed_by="LAYERED_C_CLOSE",
-                                       notes="adverse_action=close en caso C")
+                                       notes="adverse_action=close in case C")
                 return
 
-            # Sin SL/TPs del canal todavía → aplicamos predicción provisional
+            # No channel SL/TPs yet → apply a provisional prediction
             if signal.sl is None and not signal.tps:
                 pred = predict_levels(signal.direction, lo, hi)
                 signal.tps = pred["tps"]
@@ -1076,40 +1101,40 @@ async def _update_signal_from_parsed(signal: Signal, parsed: dict,
                               tps=pred["tps"], sl=pred["sl"])
                 sltp_changed = True
 
-    # ── VALIDACION COHERENCIA DIRECCIONAL antes de aceptar TPs/SL ──────────
-    # Si el canal manda valores incoherentes con la direccion (typo del
-    # trader: SL al lado equivocado, TPs al lado equivocado), NO los aplicamos.
-    # Conservamos los valores anteriores (predictor o ultimo edit valido) y
-    # marcamos signal.pending_correction para que el watchdog notifique
-    # URGENT si pasan 60s sin correccion del canal.
+    # ── DIRECTIONAL COHERENCE VALIDATION before accepting TPs/SL ────────────
+    # If the channel sends values inconsistent with the direction (trader typo:
+    # SL on the wrong side, TPs on the wrong side), we DO NOT apply them.
+    # We keep the previous values (predictor or last valid edit) and mark
+    # signal.pending_correction so the watchdog sends an URGENT alert if the
+    # channel doesn't correct it within 60s.
     #
-    # Casos reales (sesion 2026-05-13):
-    #   canal2_12334: canal mando "SL 4796" para BUY @ 4704.84 (typo: 4696)
-    #   canal2_12338: canal mando range 4780-4785 para SELL @ 4680.41 (typo: 4680)
+    # Real cases (2026-05-13 session):
+    #   canal2_12334: channel sent "SL 4796" for BUY @ 4704.84 (typo: 4696)
+    #   canal2_12338: channel sent range 4780-4785 for SELL @ 4680.41 (typo: 4680)
     entry_for_validation = signal.market_fill_price
     new_tps_candidate = parsed.get("tps") if "tps" in parsed else None
     new_sl_candidate = parsed.get("sl") if "sl" in parsed else None
 
-    # ── CORRECCION DE TYPOS en TPs antes de validar ───────────────────────
-    # Si el canal manda un TP con typo evidente (magnitud absurda, ej.
-    # "46700" en vez de "4700"), intentamos CORREGIRLO logicamente por
-    # interpolacion con los vecinos validos — en lugar de rechazar y perder
-    # la informacion. Caso real canal2_12382 (2026-05-14).
+    # ── TP TYPO CORRECTION before validating ──────────────────────────────
+    # If the channel sends a TP with an obvious typo (absurd magnitude, e.g.
+    # "46700" instead of "4700"), we try to CORRECT it logically by interpolating
+    # from the valid neighbors — instead of rejecting it and losing the
+    # information. Real case canal2_12382 (2026-05-14).
     if new_tps_candidate and entry_for_validation is not None:
         corrected_tps, corrections = correct_tp_typos(
             signal.direction, entry_for_validation, new_tps_candidate)
         if corrections:
             for c in corrections:
                 print(f"[TypoFix] {sig_id}: TP{c['index']+1} typo "
-                      f"{c['original']} → corregido a {c['corrected']} "
-                      f"(interpolado {c['target_interpolado']})")
+                      f"{c['original']} → corrected to {c['corrected']} "
+                      f"(interpolated {c['target_interpolado']})")
             journal.event(sig_id, "tp_typo_corrected",
                           corrections=corrections,
                           original_tps=list(new_tps_candidate),
                           corrected_tps=corrected_tps,
                           entry=entry_for_validation)
             new_tps_candidate = corrected_tps
-            # Reflejar la correccion en parsed para que se aplique abajo
+            # Reflect the correction in parsed so it is applied below
             parsed["tps"] = corrected_tps
 
     validation = None
@@ -1119,14 +1144,14 @@ async def _update_signal_from_parsed(signal: Signal, parsed: dict,
             tps=new_tps_candidate, sl=new_sl_candidate,
         )
 
-    # Detectamos si HAY problema y QUE campo afecta
+    # Detect whether there IS a problem and WHICH field it affects
     tps_rejected = (validation is not None and new_tps_candidate
                     and not validation["tps_ok"])
     sl_rejected = (validation is not None and new_sl_candidate is not None
                    and not validation["sl_ok"])
 
     if tps_rejected or sl_rejected:
-        # Marcar pending correction y emitir journal event
+        # Mark pending correction and emit a journal event
         field_label = "both" if (tps_rejected and sl_rejected) else \
                      ("tps" if tps_rejected else "sl")
         problem_str = validation.get("any_problem", "incoherent")
@@ -1150,24 +1175,24 @@ async def _update_signal_from_parsed(signal: Signal, parsed: dict,
                       sl_problem=validation["sl_problem"],
                       entry=entry_for_validation,
                       direction=signal.direction)
-        print(f"[Validator] ⚠ {sig_id}: valores incoherentes RECHAZADOS — "
+        print(f"[Validator] ⚠ {sig_id}: inconsistent values REJECTED — "
               f"field={field_label} | {problem_str}")
-        # Notify info al usuario (no urgent — watchdog hace urgent a 60s)
+        # Notify the user with INFO (not urgent — the watchdog escalates after 60s)
         try:
             asyncio.create_task(notify(
-                f"⚠ {sig_id}: el canal envió valores incoherentes\n"
+                f"⚠ {sig_id}: the channel sent inconsistent values\n"
                 f"\n"
-                f"Direccion: {signal.direction}  Entry: {entry_for_validation}\n"
-                f"Problema: {problem_str}\n"
+                f"Direction: {signal.direction}  Entry: {entry_for_validation}\n"
+                f"Problem: {problem_str}\n"
                 f"\n"
-                f"Bot NO aplica los valores invalidos. Esperando correccion\n"
-                f"del canal. Si no llega en 60s recibiras URGENT."
+                f"Bot is NOT applying the invalid values. Waiting for a correction\n"
+                f"from the channel. If none arrives within 60s you'll receive an URGENT alert."
             ))
         except Exception:
             pass
     else:
-        # Si AHORA llegan valores coherentes Y antes habia pending_correction,
-        # limpiar el pending y loggear corrected.
+        # If consistent values arrive NOW and there was a pending_correction before,
+        # clear the pending state and log the correction.
         if signal.pending_correction:
             journal.event(sig_id, "levels_corrected",
                           previous_field=signal.pending_correction.get("field"),
@@ -1176,16 +1201,16 @@ async def _update_signal_from_parsed(signal: Signal, parsed: dict,
                               (datetime.utcnow() - datetime.fromisoformat(
                                   signal.pending_correction["since_utc"])
                               ).total_seconds(), 1))
-            print(f"[Validator] ✓ {sig_id}: correccion recibida, aplicando valores coherentes")
+            print(f"[Validator] ✓ {sig_id}: correction received, applying consistent values")
             signal.pending_correction = {}
 
-    # Valores reales del parser siempre ganan. Si estábamos en modo "predicted",
-    # lo señalamos en logs para saber que entraron los reales.
-    # GUARD: solo aplicamos si no fueron rechazados por el validador.
+    # Real parser values always win. If we were in "predicted" mode, we note it
+    # in the logs so we know the real values came in.
+    # GUARD: only apply if they weren't rejected by the validator.
     if "tps" in parsed and parsed["tps"] != signal.tps and not tps_rejected:
-        # Validate predictor accuracy: si teníamos predicted TPs y ahora llegan
-        # reales, comparar y loguear precisión. Esto permite analizar si el
-        # predictor está bien calibrado o necesita reajuste.
+        # Validate predictor accuracy: if we had predicted TPs and real ones now
+        # arrive, compare them and log the accuracy. This lets us analyze whether
+        # the predictor is well calibrated or needs readjustment.
         if signal.levels_predicted and signal.tps:
             real_tps = parsed["tps"]
             predicted = list(signal.tps)
@@ -1198,27 +1223,27 @@ async def _update_signal_from_parsed(signal: Signal, parsed: dict,
                           diffs_per_tp=diffs,
                           max_diff_usd=max_diff,
                           accurate_within_2usd=(max_diff <= 2.0))
-            print(f"[Predictor] TPs reales: {parsed['tps']} (sustituyen provisionales) "
+            print(f"[Predictor] real TPs: {parsed['tps']} (replacing provisional) "
                   f"max_diff=${max_diff:.2f}")
-        # Solo registramos como "tps_arrived" la primera vez (cuando aún no había)
+        # Only log as "tps_arrived" the first time (when there were none)
         first_tps = not signal.tps
 
-        # ── FUSION anti-encogimiento (fix 2026-05-16, punto 3 capa A) ────
-        # El canal manda los TPs en OLEADAS: primero TP1 solo, luego los
-        # 4-5 completos. Si el canal manda [4529] y ya teniamos 4 TPs
-        # (predictor o edit anterior), reemplazar a secas ENCOGE la lista
-        # a 1 — y el tp_chase cree que "el precio paso todos los TPs".
-        # Caso real canal2_12513 (2026-05-15): cerro 2 markets prematuro.
+        # ── Anti-shrink FUSION (fix 2026-05-16, point 3 layer A) ───────────
+        # The channel sends TPs in WAVES: first TP1 alone, then all 4-5.
+        # If the channel sends [4529] and we already had 4 TPs (predictor or an
+        # earlier edit), replacing outright SHRINKS the list to 1 — and tp_chase
+        # thinks "price passed all TPs".
+        # Real case canal2_12513 (2026-05-15): it closed 2 markets prematurely.
         #
-        # FUSION: los TPs del canal sustituyen los primeros N (son los
-        # reales) pero conservamos los TPs extra que ya teniamos como
-        # estimacion hasta que el canal mande la lista completa.
+        # FUSION: channel TPs replace the first N (they are the real ones), but we
+        # keep the extra TPs we already had as estimates until the channel sends
+        # the complete list.
         new_tps = parsed["tps"]
         if signal.tps and len(new_tps) < len(signal.tps):
             fused = list(new_tps) + list(signal.tps[len(new_tps):])
-            print(f"[TPs] {sig_id}: canal manda {len(new_tps)} TPs, fusiono "
-                  f"con los {len(signal.tps)} previos → {fused} "
-                  f"(canal manda en oleadas, no encogemos la lista)")
+            print(f"[TPs] {sig_id}: channel sent {len(new_tps)} TPs, merging "
+                  f"with the {len(signal.tps)} previous ones → {fused} "
+                  f"(channel sends in waves, we don't shrink the list)")
             journal.event(sig_id, "tps_fused_partial",
                           channel_tps=list(new_tps),
                           previous_tps=list(signal.tps),
@@ -1238,7 +1263,7 @@ async def _update_signal_from_parsed(signal: Signal, parsed: dict,
 
     if "sl" in parsed and parsed["sl"] != signal.sl and not sl_rejected:
         if signal.levels_predicted:
-            print(f"[Predictor] SL real: {parsed['sl']} (sustituye provisional)")
+            print(f"[Predictor] real SL: {parsed['sl']} (replacing provisional)")
         first_sl = signal.sl is None
         signal.sl = parsed["sl"]
         sltp_changed = True
@@ -1248,22 +1273,22 @@ async def _update_signal_from_parsed(signal: Signal, parsed: dict,
         else:
             journal.event(sig_id, "sl_updated", sl=signal.sl)
 
-    # Al llegar el SL real, salimos del modo predicted
+    # Once the real SL arrives, exit predicted mode
     if signal.levels_predicted and "sl" in parsed:
         signal.levels_predicted = False
 
-    # ── Fallback de seguridad: SL sin TPs → evitar TP=0 en MT5 ──────────────
-    # Si tras procesar el update tenemos SL pero TPs vacíos, intentamos predecir.
-    # Prioridad: (1) rango disponible → predict_levels estadístico del canal.
-    #            (2) precio de fill disponible → TPs por ratio R:R (0.5R/1R/1.5R/2R).
-    # Si ninguno disponible, dejamos TP=0 y avisamos (SL acota la pérdida).
+    # ── Safety fallback: SL without TPs → avoid TP=0 in MT5 ─────────────────
+    # If after processing the update we have an SL but no TPs, try to predict.
+    # Priority: (1) range available → statistical predict_levels for the channel.
+    #           (2) fill price available → TPs by R:R ratio (0.5R/1R/1.5R/2R).
+    # If neither is available, leave TP=0 and warn (the SL limits the loss).
     if signal.sl is not None and not signal.tps:
         if signal.range_low is not None:
             pred = predict_levels(signal.direction, signal.range_low, signal.range_high)
             signal.tps = pred["tps"]
             signal.levels_predicted = True
             sltp_changed = True
-            print(f"[Predictor] ⚠️ TPs ausentes → fallback desde rango: {signal.tps}")
+            print(f"[Predictor] ⚠️ TPs missing → fallback from range: {signal.tps}")
             journal.event(sig_id, "predictor_tp_fallback",
                           source="range", tps=signal.tps)
         elif signal.market_fill_price is not None:
@@ -1276,33 +1301,33 @@ async def _update_signal_from_parsed(signal: Signal, parsed: dict,
                 ]
                 signal.levels_predicted = True
                 sltp_changed = True
-                print(f"[Predictor] ⚠️ TPs ausentes → fallback R:R desde fill "
+                print(f"[Predictor] ⚠️ TPs missing → R:R fallback from fill "
                       f"{signal.market_fill_price}: {signal.tps}")
                 journal.event(sig_id, "predictor_tp_fallback",
                               source="rr_ratio", tps=signal.tps,
                               fill_price=signal.market_fill_price)
         else:
-            print(f"[Predictor] ⚠️ TPs ausentes y sin rango ni fill — TP=0 en MT5. "
-                  f"SL={signal.sl} acota la pérdida.")
+            print(f"[Predictor] ⚠️ TPs missing and no range or fill — TP=0 in MT5. "
+                  f"SL={signal.sl} limits the loss.")
 
     if sltp_changed:
         await _apply_sl_tp(signal)
 
-    # Arranca el monitor DCA en cuanto tengamos el rango
+    # Start the DCA monitor as soon as we have the range
     if not signal.dca_placed and signal.range_low is not None:
         await _place_dca(signal)
 
 
-# ─── Acciones de gestión ──────────────────────────────────────────────────────
+# ─── Management actions ───────────────────────────────────────────────────────
 
-# Detecta variantes de "SL hit" en mensajes del canal. Defensa en profundidad:
-# si MT5 cierra primero por su SL, dca_monitor.run() lo detecta vía n_open=0
-# y finaliza. Si el mensaje del canal llega antes que MT5 reporte el cierre
-# (o si MT5 no llegó a aplicar el SL por freeze level), este regex dispara
-# _finalize_signal aquí. Cubre las redacciones reales vistas en JSONL:
+# Detects "SL hit" variants in channel messages. Defense in depth:
+# if MT5 closes first due to its SL, dca_monitor.run() detects it via n_open=0
+# and finalizes. If the channel message arrives before MT5 reports the close
+# (or if MT5 never applied the SL because of a freeze level), this regex triggers
+# _finalize_signal here. Covers the real phrasings seen in the JSONL:
 #   "SL hit", "SL already hit", "SL was hit", "SL just hit", "SL has been hit"
 #   "stop loss hit", "stop loss reached", "stop loss triggered"
-#   "❌" emoji rojo (fraseo de DT Investing)
+#   "❌" red emoji (DT Investing phrasing)
 _SL_HIT_RE = __import__("re").compile(
     r"\bsl\s+(?:was\s+|already\s+|just\s+|has\s+been\s+)?hit\b"
     r"|\bsl\s+(?:reached|triggered)\b"
@@ -1315,28 +1340,28 @@ _SL_HIT_RE = __import__("re").compile(
 
 async def _close_first_be_rescue(signal: Signal, pos_info: list,
                                  cur_price: float, entry_avg: float):
-    """Estrategia C — rama RESCATE BE de CLOSE_FIRST (canal2 sin profit).
+    """Strategy C — BE RESCUE branch of CLOSE_FIRST (canal2 with no profit).
 
-    En lugar de cerrar a mercado en pérdida, pone TP=BE en TODAS las
-    posiciones abiertas y arma un time-stop. Si el precio rebota al entry
-    (caso canal2_12691, rebotó en 7s) las posiciones cierran limpias en
-    BE. Si no rebota, el time-stop las cierra a mercado tras N segundos.
+    Instead of closing at market at a loss, set TP=BE on ALL open positions
+    and arm a time-stop. If price bounces back to the entry (case canal2_12691,
+    it bounced in 7s) the positions close cleanly at BE. If it doesn't bounce,
+    the time-stop closes them at market after N seconds.
 
-    pos_info: lista de dicts {ticket, pnl, entry, tp, recorrido} de las
-              posiciones abiertas (construida en la rama CLOSE_FIRST).
-    cur_price: precio actual relevante (bid para BUY, ask para SELL).
-    entry_avg: entry promedio de las posiciones abiertas.
+    pos_info: list of {ticket, pnl, entry, tp, recorrido} dicts for the open
+              positions (built in the CLOSE_FIRST branch).
+    cur_price: relevant current price (bid for BUY, ask for SELL).
+    entry_avg: average entry of the open positions.
     """
     sig_id = _sig_id(signal)
 
-    # Idempotencia: si el canal manda CLOSE_FIRST dos veces, la rama BE ya
-    # está armada — no re-armar otro time-stop (evita tasks duplicadas).
+    # Idempotence: if the channel sends CLOSE_FIRST twice, the BE branch is
+    # already armed — don't arm another time-stop (avoids duplicate tasks).
     if signal.close_first_be_armed:
-        print(f"[CLOSE_FIRST BE] {sig_id} ya tiene rescate BE armado — ignorado")
+        print(f"[CLOSE_FIRST BE] {sig_id} already has a BE rescue armed — ignored")
         journal.event(sig_id, "close_first_be_rearm_skipped")
         return
 
-    # stops_level del broker para que el TP no sea rechazado con INVALID_STOPS
+    # Broker stops_level so the TP isn't rejected with INVALID_STOPS
     try:
         import mt5_errors
         stops_level_pts = await _run(mt5_errors.get_stops_level_pts)
@@ -1350,12 +1375,12 @@ async def _close_first_be_rescue(signal: Signal, pos_info: list,
     for t in tickets:
         pending_actions.enqueue_modify_tp(
             signal, t, tp_be,
-            label=f"CLOSE_FIRST rescate BE #{t} tp={tp_be:.2f}")
+            label=f"CLOSE_FIRST BE rescue #{t} tp={tp_be:.2f}")
 
-    # Arma el time-stop. La task duerme el timeout y cierra a mercado lo que
-    # siga abierto. close_first_be_armed coordina con CLOSE_ALL: si el canal
-    # manda cerrar todo antes, _finalize_signal lo desarma y el timeout
-    # no actúa.
+    # Arm the time-stop. The task sleeps for the timeout and then closes at market
+    # whatever is still open. close_first_be_armed coordinates with CLOSE_ALL:
+    # if the channel asks to close everything first, _finalize_signal disarms it
+    # and the timeout does nothing.
     timeout_s = config.STRATEGY_C2_CLOSE_FIRST_BE_TIMEOUT_S
     signal.close_first_be_armed = True
     signal.close_first_be_deadline = datetime.utcnow() + timedelta(seconds=timeout_s)
@@ -1369,56 +1394,56 @@ async def _close_first_be_rescue(signal: Signal, pos_info: list,
                       (cur_price - entry_avg) if signal.direction == "BUY"
                       else (entry_avg - cur_price), 2),
                   timeout_s=timeout_s, stops_level_pts=stops_level_pts)
-    # Anomaly info — para auditar cuántas veces se dispara la rama de rescate.
+    # Info anomaly — to audit how often the rescue branch is triggered.
     journal.anomaly(sig_id, "channel_msg", "info",
-                    f"CLOSE_FIRST sin profit — rama rescate BE: TP=BE "
-                    f"({tp_be:.2f}) en {len(tickets)} posiciones, time-stop "
+                    f"CLOSE_FIRST with no profit — BE rescue branch: TP=BE "
+                    f"({tp_be:.2f}) on {len(tickets)} positions, time-stop "
                     f"{timeout_s}s",
                     n_positions=len(tickets), tp_be=round(tp_be, 2),
                     timeout_s=timeout_s)
 
     try:
         asyncio.create_task(notify(
-            f"🛟 Canal 2 {sig_id}: CLOSE_FIRST sin profit\n"
+            f"🛟 Channel 2 {sig_id}: CLOSE_FIRST with no profit\n"
             f"\n"
-            f"El canal pidió cerrar primeras entradas pero la posición NO "
-            f"está en profit (precio {cur_price:.2f} vs entry "
+            f"The channel asked to close the first entries but the position is NOT "
+            f"in profit (price {cur_price:.2f} vs entry "
             f"{entry_avg:.2f}).\n"
             f"\n"
-            f"En vez de cerrar en pérdida, se ha puesto TP=BE ({tp_be:.2f}) "
-            f"en las {len(tickets)} posiciones. Si el precio rebota al entry "
-            f"cierran limpias; si no, se cierran a mercado en {timeout_s}s."
+            f"Instead of closing at a loss, TP=BE ({tp_be:.2f}) has been set "
+            f"on the {len(tickets)} positions. If price bounces back to the entry "
+            f"they close cleanly; otherwise they close at market in {timeout_s}s."
         ))
     except Exception:
         pass
 
 
 async def _close_first_be_timeout(signal: Signal, timeout_s: int):
-    """Time-stop de la rama RESCATE BE. Tras `timeout_s` segundos, cierra a
-    mercado las posiciones que sigan abiertas (el precio no rebotó al BE).
+    """Time-stop for the BE RESCUE branch. After `timeout_s` seconds, closes at
+    market any positions still open (price didn't bounce back to BE).
 
-    Defensivo: nunca lanza excepción al caller (es fire-and-forget).
-    Se auto-cancela si signal.close_first_be_armed fue desarmado (el canal
-    mandó CLOSE_ALL, o todas cerraron por TP-BE).
+    Defensive: never raises an exception to the caller (it's fire-and-forget).
+    Cancels itself if signal.close_first_be_armed was disarmed (the channel
+    sent CLOSE_ALL, or all positions closed via TP-BE).
     """
     sig_id = _sig_id(signal)
     try:
         await asyncio.sleep(timeout_s)
 
-        # Desarmado mientras dormíamos → nada que hacer (CLOSE_ALL, finalize)
+        # Disarmed while we were sleeping → nothing to do (CLOSE_ALL, finalize)
         if not signal.close_first_be_armed:
             return
         if signal.status != "open":
             signal.close_first_be_armed = False
             return
 
-        # ¿Qué sigue abierto?
+        # What is still open?
         all_tickets = list(signal.all_filled_tickets)
         open_positions = await _run(executor.position_pnls, all_tickets)
         still_open = [t for t, _ in open_positions] if open_positions else []
 
         if not still_open:
-            # El precio rebotó: todas cerraron por TP-BE. Éxito.
+            # Price bounced: all closed via TP-BE. Success.
             journal.event(sig_id, "close_first_be_timeout_resolved",
                           outcome="all_closed_by_be_before_timeout",
                           timeout_s=timeout_s)
@@ -1426,7 +1451,7 @@ async def _close_first_be_timeout(signal: Signal, timeout_s: int):
             signal.close_first_be_deadline = None
             return
 
-        # Quedan posiciones abiertas → cerrar a mercado (el precio no rebotó)
+        # Positions remain open → close at market (price didn't bounce)
         for t in still_open:
             pending_actions.enqueue_close_position(
                 signal, t,
@@ -1436,9 +1461,9 @@ async def _close_first_be_timeout(signal: Signal, timeout_s: int):
                       n_closed_at_market=len(still_open),
                       closed_tickets=still_open, timeout_s=timeout_s)
         journal.anomaly(sig_id, "channel_msg", "info",
-                        f"CLOSE_FIRST rescate BE: time-stop {timeout_s}s "
-                        f"expiró sin rebote — {len(still_open)} posiciones "
-                        f"cerradas a mercado",
+                        f"CLOSE_FIRST BE rescue: time-stop {timeout_s}s "
+                        f"expired without a bounce — {len(still_open)} positions "
+                        f"closed at market",
                         n_closed=len(still_open), timeout_s=timeout_s)
         signal.close_first_be_armed = False
         signal.close_first_be_deadline = None
@@ -1446,7 +1471,7 @@ async def _close_first_be_timeout(signal: Signal, timeout_s: int):
         print(f"[CLOSE_FIRST BE-timeout] error: {type(e).__name__}: {e}")
         try:
             journal.anomaly(sig_id, "channel_msg", "warning",
-                            f"_close_first_be_timeout crasheó: "
+                            f"_close_first_be_timeout crashed: "
                             f"{type(e).__name__}: {str(e)[:200]}",
                             exc_type=type(e).__name__)
         except Exception:
@@ -1455,15 +1480,14 @@ async def _close_first_be_timeout(signal: Signal, timeout_s: int):
 
 async def _execute_actions(signal: Signal, classifications, raw_text: str = "",
                            tg_ts: str | None = None):
-    """Orquesta la ejecución de TODAS las acciones detectadas en un mensaje.
+    """Orchestrates execution of ALL actions detected in a message.
 
-    classify() ahora puede devolver varias acciones por mensaje (ej:
-    "TP1 hit. Move SL to BE" → [INFORMATIONAL, MOVE_SL_TO_BE]). Iteramos en
-    el orden devuelto. Si una acción cierra la señal (CLOSE_ALL), las
-    siguientes se descartan defensivamente para evitar tocar tickets
-    que ya hemos enviado a cerrar.
+    classify() can now return several actions per message (e.g.
+    "TP1 hit. Move SL to BE" → [INFORMATIONAL, MOVE_SL_TO_BE]). We iterate in
+    the returned order. If an action closes the signal (CLOSE_ALL), the rest are
+    discarded defensively to avoid touching tickets we already sent to close.
 
-    Acepta también un único dict por compatibilidad con código antiguo.
+    Also accepts a single dict for compatibility with older code.
     """
     if isinstance(classifications, dict):
         classifications = [classifications]
@@ -1473,8 +1497,8 @@ async def _execute_actions(signal: Signal, classifications, raw_text: str = "",
     sig_id = _sig_id(signal)
     sl_hit_detected = False
 
-    # Captura SL hit para post-SL momentum (point 4): solo una vez aunque haya
-    # varias acciones en el mismo mensaje.
+    # Capture SL hit for post-SL momentum (point 4): only once even if there are
+    # several actions in the same message.
     if raw_text and _SL_HIT_RE.search(raw_text):
         duration_s = (datetime.utcnow() - signal.timestamp).total_seconds()
         strategies.record_sl_hit(signal.channel, duration_s)
@@ -1484,32 +1508,32 @@ async def _execute_actions(signal: Signal, classifications, raw_text: str = "",
                       raw_text=raw_text[:200], duration_s=round(duration_s, 1))
 
     for cl in classifications:
-        # Si una acción anterior cerró la señal, no aplicamos las restantes
-        # (excepto INFORMATIONAL que solo loguea).
+        # If an earlier action closed the signal, skip the remaining ones
+        # (except INFORMATIONAL, which only logs).
         will_apply = (signal.status == "open"
                       or cl.get("action") == "INFORMATIONAL")
 
         action_name = cl.get("action", "")
         confidence = cl.get("confidence") or 0.0
 
-        # ── GEMINI FAILED GATE (fix C1) ─────────────────────────────────
-        # Si Gemini fallo los 3 retries y devolvio el fallback INFORMATIONAL
-        # con _gemini_failed=True, el mensaje quedo SIN clasificar. Antes
-        # se silenciaba (INFORMATIONAL = no-op); ahora notifica al usuario
-        # con prefix [REVIEW] para que decida manualmente. Justifica el
-        # 18% de errores 503 observados durante la medicion del 2026-05-07.
+        # ── GEMINI FAILED GATE (fix C1) ──────────────────────────────────
+        # If Gemini failed all 3 retries and returned the INFORMATIONAL fallback
+        # with _gemini_failed=True, the message was left UNCLASSIFIED. Before it
+        # was silently ignored (INFORMATIONAL = no-op); now we notify the user
+        # with the [REVIEW] prefix so they can decide manually. This accounts for
+        # the 18% of 503 errors observed during the 2026-05-07 measurement.
         if cl.get("_gemini_failed"):
-            print(f"[REVIEW] Gemini fallo todos los retries para {_sig_id(signal)} "
-                  f"— notify al usuario, mensaje sin clasificar.")
+            print(f"[REVIEW] Gemini failed all retries for {_sig_id(signal)} "
+                  f"— notifying the user, message left unclassified.")
             try:
                 await notify(
-                    f"[REVIEW] Gemini no clasificable — {_sig_id(signal)}\n"
+                    f"[REVIEW] Gemini could not classify — {_sig_id(signal)}\n"
                     f"\n"
-                    f"Mensaje del trader:\n"
+                    f"Trader message:\n"
                     f"\"{(raw_text or '')[:300]}\"\n"
                     f"\n"
-                    f"El bot intento clasificar 3 veces y Gemini fallo "
-                    f"(probable 503/timeout). Decide manualmente y ejecuta en MT5."
+                    f"The bot tried to classify 3 times and Gemini failed "
+                    f"(likely 503/timeout). Decide manually and execute in MT5."
                 )
             except Exception as e:
                 print(f"[Notify gemini_failed] error: {e}")
@@ -1522,20 +1546,20 @@ async def _execute_actions(signal: Signal, classifications, raw_text: str = "",
                           gemini_failed_notified=True,
                           raw_snippet=raw_text[:120],
                           tg_ts=tg_ts)
-            # Capa de anomalía estructurada — para queriar 'cuántos mensajes
-            # ha perdido Gemini hoy' sin grepear logs (T1 batch A silenciosos).
+            # Structured anomaly layer — lets us query "how many messages
+            # Gemini has lost today" without grepping logs (silent T1 batch A).
             journal.anomaly(sig_id, "channel_msg", "warning",
-                            "Gemini classifier falló 3 retries — mensaje "
-                            "del canal sin clasificar, requiere revisión "
-                            "manual",
+                            "Gemini classifier failed all 3 retries — channel "
+                            "message left unclassified, requires manual "
+                            "review",
                             raw_snippet=raw_text[:120])
             continue
 
-        # ── LOW CONFIDENCE GATE (fix C1) ────────────────────────────────
-        # Si Gemini devuelve action no-INFO con confianza muy baja (<0.5),
-        # ni siquiera Gemini esta seguro. Notify y NO ejecutar. Mas
-        # urgente que el ambiguous gate (0.5-0.8) que sigue activo abajo.
-        # No aplica a regex matches (siempre tienen _reason o conf >= 0.85).
+        # ── LOW CONFIDENCE GATE (fix C1) ─────────────────────────────────
+        # If Gemini returns a non-INFO action with very low confidence (<0.5),
+        # even Gemini isn't sure. Notify and DO NOT execute. More urgent than the
+        # ambiguous gate (0.5-0.8) that remains active below.
+        # Not applied to regex matches (they always have _reason or conf >= 0.85).
         is_low_confidence = (
             will_apply
             and action_name not in ("INFORMATIONAL",)
@@ -1543,22 +1567,22 @@ async def _execute_actions(signal: Signal, classifications, raw_text: str = "",
             and not cl.get("_reason")  # regex match → conf alta, skip
         )
         if is_low_confidence:
-            print(f"[REVIEW] {action_name} CONF={confidence:.2f} BAJA — "
-                  f"notify al usuario, NO ejecuto automaticamente.")
+            print(f"[REVIEW] {action_name} CONF={confidence:.2f} LOW — "
+                  f"notifying the user, NOT executing automatically.")
             try:
                 await notify(
-                    f"[REVIEW] Baja confianza ({confidence:.2f}) — "
+                    f"[REVIEW] Low confidence ({confidence:.2f}) — "
                     f"{_sig_id(signal)}\n"
                     f"\n"
-                    f"Gemini propone: {action_name}"
+                    f"Gemini proposes: {action_name}"
                     + (f" @ {cl.get('price')}" if cl.get('price') else "") + "\n"
-                    f"Razon: {cl.get('reasoning') or '(sin razon)'}\n"
+                    f"Reason: {cl.get('reasoning') or '(no reason)'}\n"
                     f"\n"
-                    f"Mensaje del trader:\n"
+                    f"Trader message:\n"
                     f"\"{(raw_text or '')[:200]}\"\n"
                     f"\n"
-                    f"El bot NO ejecuto. Decide y aplica manualmente en MT5 "
-                    f"si lo consideras correcto."
+                    f"The bot did NOT execute. Decide and apply manually in MT5 "
+                    f"if you deem it correct."
                 )
             except Exception as e:
                 print(f"[Notify low_conf] error: {e}")
@@ -1574,23 +1598,23 @@ async def _execute_actions(signal: Signal, classifications, raw_text: str = "",
             continue
 
         # ── AMBIGUOUS DECISION GATE ─────────────────────────────────────
-        # Si Gemini devuelve una acción NO-INFO con confianza ambigua
-        # (0.5-0.8), NO aplicamos automáticamente — pedimos al usuario
-        # que decida via notify contextual con resumen completo.
+        # If Gemini returns a non-INFO action with ambiguous confidence
+        # (0.5-0.8), we DO NOT apply it automatically — we ask the user to
+        # decide via a contextual notification with a full summary.
         is_ambiguous = (
             will_apply
             and action_name not in ("INFORMATIONAL",)
             and 0.5 <= confidence < 0.8
-            and not cl.get("_reason")  # regex match (siempre confianza alta) → no aplica
+            and not cl.get("_reason")  # regex match (always high confidence) → not applied
         )
         if is_ambiguous:
-            print(f"[Acción] {action_name} CONF={confidence:.2f} AMBIGUO — "
-                  f"notify al usuario, NO ejecuto automáticamente.")
+            print(f"[Action] {action_name} CONF={confidence:.2f} AMBIGUOUS — "
+                  f"notifying the user, NOT executing automatically.")
             try:
                 await notify_ambiguous_decision(signal, cl, raw_text)
             except Exception as e:
                 print(f"[Notify Ambig] error: {e}")
-            # Marcar en journal como pendiente de decisión humana
+            # Mark in the journal as pending a human decision
             journal.append_mgmt(sig_id, classified=f"{action_name}_AMBIG", applied=False)
             journal.event(sig_id, "mgmt_msg",
                           action=action_name, price=cl.get("price"),
@@ -1599,10 +1623,10 @@ async def _execute_actions(signal: Signal, classifications, raw_text: str = "",
                           ambiguous_notified=True,
                           raw_snippet=raw_text[:120],
                           tg_ts=tg_ts)
-            continue  # no ejecuta esta acción
+            continue  # do not execute this action
 
         journal.append_mgmt(sig_id, classified=cl.get("action", "UNKNOWN"), applied=will_apply)
-        # Detalles de la acción al journal
+        # Action details to the journal
         journal.event(sig_id, "mgmt_msg",
                       action=cl.get("action"), price=cl.get("price"),
                       confidence=cl.get("confidence"),
@@ -1611,36 +1635,36 @@ async def _execute_actions(signal: Signal, classifications, raw_text: str = "",
                       raw_snippet=raw_text[:120],
                       tg_ts=tg_ts)
         if not will_apply:
-            print(f"[Acción] {cl.get('action')} ignorada — señal {signal.message_id} ya cerrada")
+            print(f"[Action] {cl.get('action')} ignored — signal {signal.message_id} already closed")
             continue
         await _execute_one_action(signal, cl, raw_text=raw_text)
 
     if sl_hit_detected:
         await _finalize_signal(signal, closed_by="SL",
-                               notes="SL hit detectado en mensaje del canal")
+                               notes="SL hit detected in channel message")
 
 
 async def _execute_one_action(signal: Signal, classification: dict, raw_text: str = ""):
-    """Ejecuta una sola acción sobre la señal."""
+    """Executes a single action on the signal."""
     action = classification.get("action", "INFORMATIONAL")
     price  = classification.get("price")
     conf   = classification.get("confidence", 0)
 
     if action == "INFORMATIONAL":
-        # Si Gemini falló y devolvió INFORMATIONAL como fallback, registramos
-        # un aviso para que el journal/forensics capture la pérdida de info.
+        # If Gemini failed and returned INFORMATIONAL as a fallback, log a warning
+        # so journal/forensics capture the lost information.
         if classification.get("_gemini_failed"):
-            print(f"[Acción] ⚠ Gemini falló — mensaje no clasificado, asumido "
+            print(f"[Action] ⚠ Gemini failed — message unclassified, assumed "
                   f"INFORMATIONAL: {raw_text[:80]!r}")
         return
 
-    print(f"[Acción] {action} (confianza={conf:.2f}) sobre señal {signal.message_id}")
+    print(f"[Action] {action} (confidence={conf:.2f}) on signal {signal.message_id}")
 
-    # ── DECISION CONTEXT SNAPSHOT ────────────────────────────────────
-    # ANTES de ejecutar cualquier mgmt action, capturamos el estado
-    # completo del trade. Esto permite analizar después: en qué situación
-    # estaba el trade cuando se aplicó cada acción, y si fue un buen
-    # momento o no. Crítico para distinguir SKILL vs LUCK en el análisis.
+    # ── DECISION CONTEXT SNAPSHOT ──────────────────────────────────────
+    # BEFORE executing any management action, capture the trade's full state.
+    # This lets us analyze afterwards: what situation the trade was in when each
+    # action was applied, and whether it was a good moment or not. Critical for
+    # distinguishing SKILL vs LUCK in the analysis.
     try:
         ctx = signal.build_context()
         journal.event(_sig_id(signal), "decision_context",
@@ -1657,11 +1681,11 @@ async def _execute_one_action(signal: Signal, classification: dict, raw_text: st
                       ctx_be_armed=ctx.be_armed,
                       ctx_summary=ctx.summary_oneline())
     except Exception as e:
-        print(f"[Acción] decision_context error: {e}")
+        print(f"[Action] decision_context error: {e}")
 
     if action == "CLOSE_ALL":
-        # El cierre se encola con reintento — si falla por transient, reintenta;
-        # si no hay posición (ya cerrada por SL/TP), se considera hecho.
+        # The close is queued with retries — if it fails transiently, retry;
+        # if there is no position (already closed by SL/TP), consider it done.
         for t in signal.all_filled_tickets:
             pending_actions.enqueue_close_position(signal, t, label=f"CLOSE_ALL #{t}")
         for t in signal.pending_tickets:
@@ -1672,38 +1696,38 @@ async def _execute_one_action(signal: Signal, classification: dict, raw_text: st
                                notes=f"reason={classification.get('_reason', 'classifier')}")
 
     elif action == "CLOSE_FIRST":
-        # CONTEXTUAL por RECORRIDO RESTANTE (commit 2026-05-15).
+        # CONTEXTUAL by REMAINING MOVE (commit 2026-05-15).
         #
-        # El trader pide "close your first entries / make risk free": cerrar
-        # algunas posiciones para asegurar y dejar correr el resto. La clave
-        # (consensuada con el usuario): "ver las operaciones que tienen MAYOR
-        # RECORRIDO y dejar esas abiertas".
+        # The trader asks to "close your first entries / make risk free": close
+        # some positions to secure gains and let the rest run. The key rule
+        # (agreed with the user): "look at the trades with the LARGEST remaining
+        # move and leave those open".
         #
-        # RECORRIDO RESTANTE de una posición = distancia del precio actual a
-        # su TP objetivo. Posición con TP lejano = mucho potencial → MANTENER.
-        # Posición con TP casi alcanzado = poco potencial → CERRAR (asegurar).
+        # A position's REMAINING MOVE = distance from current price to its target
+        # TP. Position with a distant TP = lots of potential → KEEP.
+        # Position with a nearly reached TP = little potential → CLOSE (secure).
         #
-        # ZONAS: posiciones con mismo entry (±0.3$) Y mismo TP son "idénticas"
-        # — se cierran juntas o se mantienen juntas, nunca media zona (queja
-        # real del usuario: "por qué cerrar 1 de 2 al mismo precio").
+        # ZONES: positions with the same entry (±$0.3) AND same TP are "identical"
+        # — they are all closed together or all kept together, never half a zone
+        # (real user complaint: "why close 1 of 2 at the same price").
         #
-        # Reemplaza la lógica anterior (cerrar markets a ciegas) que cortaba
-        # el upside — casos canal2_12347 / 12390 (sesión 2026-05-13/14).
+        # Replaces the previous logic (closing market positions blindly), which
+        # cut the upside — cases canal2_12347 / 12390 (2026-05-13/14 sessions).
         all_tickets = list(signal.all_filled_tickets)
         open_positions = await _run(executor.position_pnls, all_tickets)
         if not open_positions:
-            print(f"[Acción] CLOSE_FIRST: sin posiciones abiertas — nada que cerrar")
+            print(f"[Action] CLOSE_FIRST: no open positions — nothing to close")
             return
         open_set = {t for t, _ in open_positions}
 
-        # Precio actual para calcular recorrido
+        # Current price used to calculate the remaining move
         tick_ctx = await _run(executor.current_tick_safe)
         cur_price = None
         if tick_ctx:
             cur_price = (tick_ctx.get("bid") if signal.direction == "BUY"
                          else tick_ctx.get("ask"))
 
-        # Info por posición: ticket, pnl, entry, tp_objetivo, recorrido
+        # Info per position: ticket, pnl, entry, target tp, remaining move
         pos_info = []
         for idx, t in enumerate(all_tickets):
             if t not in open_set:
@@ -1722,12 +1746,12 @@ async def _execute_one_action(signal: Signal, classification: dict, raw_text: st
             pos_info.append({"ticket": t, "pnl": pnl, "entry": entry,
                              "tp": tp_obj, "recorrido": recorrido})
 
-        # ── ESTRATEGIA C: bifurcación canal2 — rescate BE si NO hay profit ──
-        # Análisis 19+20 may: cuando canal2 manda CLOSE_FIRST sin que la
-        # posición esté en profit, cerrar a mercado materializa la pérdida
-        # (canal2_12691: −$26.55). En su lugar ponemos TP=BE + time-stop:
-        # si el precio rebota al entry las posiciones cierran limpias.
-        # Canal 1 NO aplica (CLOSE_FIRST allí cierra 1 sola posición market).
+        # ── Strategy C: canal2 branch — BE rescue when there is NO profit ────
+        # Analysis of May 19+20: when canal2 sends CLOSE_FIRST while the position
+        # isn't in profit, closing at market realizes the loss (canal2_12691:
+        # −$26.55). Instead we set TP=BE + a time-stop: if price bounces back to
+        # the entry, the positions close cleanly.
+        # Channel 1 does NOT apply (CLOSE_FIRST there closes a single market position).
         entries_known = [p["entry"] for p in pos_info if p["entry"] is not None]
         entry_avg = (sum(entries_known) / len(entries_known)
                      if entries_known else None)
@@ -1739,27 +1763,27 @@ async def _execute_one_action(signal: Signal, classification: dict, raw_text: st
                               else entry_avg - cur_price)
             decision = _close_first_decision(
                 price_vs_entry, config.STRATEGY_C2_CLOSE_FIRST_PROFIT_PTS)
-            print(f"[Acción] CLOSE_FIRST canal2: precio vs entry "
-                  f"{price_vs_entry:+.2f} pts → decisión={decision}")
+            print(f"[Action] CLOSE_FIRST canal2: price vs entry "
+                  f"{price_vs_entry:+.2f} pts → decision={decision}")
             if decision == "set_tp_be_all":
                 await _close_first_be_rescue(signal, pos_info,
                                              cur_price, entry_avg)
                 logger.log_action(signal, action)
                 return
-            # decision == "close_half" → hay profit real, cae a la lógica
-            # clásica de abajo (cerrar mitad a mercado, asegurar parciales).
+            # decision == "close_half" → real profit, fall through to the classic
+            # logic below (close half at market, secure partial profits).
 
-        # Ordenar por recorrido ASC (menor recorrido = cerrar primero)
+        # Sort by remaining move ASC (smallest move = close first)
         pos_info.sort(key=lambda p: p["recorrido"])
 
-        # n_close = floor(n/2) — mantener MÁS (alineado con "dejar correr"),
-        # mínimo 1 (el trader pide cerrar algo).
+        # n_close = floor(n/2) — KEEP MORE (aligned with "let it run"),
+        # minimum 1 (the trader asked to close something).
         n_total = len(pos_info)
         n_close = max(1, n_total // 2)
 
-        # Ajuste por ZONAS idénticas: si la frontera parte un bloque de
-        # posiciones idénticas (mismo entry±0.3 y mismo TP), incluir el
-        # bloque entero en to_close (no cerrar media zona).
+        # Adjustment for identical ZONES: if the boundary splits a block of
+        # identical positions (same entry ±0.3 and same TP), include the whole
+        # block in to_close (never close half a zone).
         def _identicas(a, b):
             same_tp = (a["tp"] is not None and b["tp"] is not None
                        and abs(a["tp"] - b["tp"]) < 0.05)
@@ -1769,20 +1793,20 @@ async def _execute_one_action(signal: Signal, classification: dict, raw_text: st
 
         while (0 < n_close < n_total
                and _identicas(pos_info[n_close - 1], pos_info[n_close])):
-            n_close += 1  # extender para no partir la zona idéntica
+            n_close += 1  # extend so we don't split the identical zone
 
         to_close = pos_info[:n_close]
         to_keep = pos_info[n_close:]
 
-        print(f"[Acción] CLOSE_FIRST por recorrido: {n_total} abiertas → "
-              f"cierro {len(to_close)} de menor recorrido "
+        print(f"[Action] CLOSE_FIRST by remaining move: {n_total} open → "
+              f"closing {len(to_close)} with the smallest move "
               f"{[round(p['recorrido'],2) for p in to_close]} | "
-              f"mantengo {len(to_keep)} de mayor recorrido "
+              f"keeping {len(to_keep)} with the largest move "
               f"{[round(p['recorrido'],2) for p in to_keep]}")
         for p in to_close:
             pending_actions.enqueue_close_position(
                 signal, p["ticket"],
-                label=f"CLOSE_FIRST #{p['ticket']} recorrido={p['recorrido']:.2f}"
+                label=f"CLOSE_FIRST #{p['ticket']} move={p['recorrido']:.2f}"
             )
         signal.close_first_tickets.extend([p["ticket"] for p in to_close])
         journal.event(_sig_id(signal), "close_first_executed",
@@ -1797,8 +1821,8 @@ async def _execute_one_action(signal: Signal, classification: dict, raw_text: st
         logger.log_action(signal, action)
 
     elif action == "CLOSE_AT_TP" and price:
-        # price viene como número de TP (1..5). En modo escalonado, posición i
-        # cierra en tps[i], así que TP_n cierra el ticket en posición n-1.
+        # price comes as a TP number (1..5). In staggered mode, position i
+        # closes at tps[i], so TP_n closes the ticket at position n-1.
         tp_idx = int(price) - 1
         tickets = signal.all_filled_tickets
         if 0 <= tp_idx < len(tickets):
@@ -1808,24 +1832,24 @@ async def _execute_one_action(signal: Signal, classification: dict, raw_text: st
             )
             logger.log_action(signal, action, float(price))
         else:
-            # No hay ticket asignado a ese TP (ej: el canal cierra TP4 pero solo
-            # hay 2 tickets abiertos). Lo registramos sin tocar nada — el canal
-            # probablemente está informando que YA cerró ese TP en su lado.
-            print(f"[Acción] CLOSE_AT_TP{int(price)} sin ticket asignado "
-                  f"(tickets={len(tickets)}). Ignorado.")
+            # No ticket is assigned to that TP (e.g. the channel closes TP4 but
+            # only 2 tickets are open). Log it without touching anything — the
+            # channel is probably reporting that it ALREADY closed that TP.
+            print(f"[Action] CLOSE_AT_TP{int(price)} with no assigned ticket "
+                  f"(tickets={len(tickets)}). Ignored.")
 
     elif action == "MOVE_SL_TO_BE":
         if signal.market_ticket:
-            # BE por ticket: cada posición se mueve a SU propio entry, no al
-            # del market original. Esto es lo correcto cuando hay DCAs con
-            # entries distintos (intra_dca).
+            # BE per ticket: each position moves to ITS OWN entry, not to the
+            # original market order's entry. This is correct when there are DCAs
+            # with different entries (intra_dca).
             #
-            # GUARD anti-Invalid-stops (sesion 2026-05-13, canal2_12347):
-            # mismo guard que dca_monitor._arm_be. Si la posicion esta del
-            # lado adverso al BE (ej. SELL con ask >= entry), MT5 rechaza
-            # con 10016 y la cola reintenta hasta el cap de 30s. Caso real
-            # tras mensaje "Make your trade risk free" cuando precio ya
-            # estaba peor que entry: 382 reintentos de spam Invalid stops.
+            # Anti-Invalid-stops guard (2026-05-13 session, canal2_12347):
+            # same guard as dca_monitor._arm_be. If the position is on the adverse
+            # side of BE (e.g. SELL with ask >= entry), MT5 rejects with 10016
+            # and the queue retries up to the 30s cap. Real case after a
+            # "Make your trade risk free" message when price was already worse
+            # than entry: 382 Invalid-stops spam retries.
             try:
                 import MetaTrader5 as _mt5
                 tick = await _run(_mt5.symbol_info_tick, config.MT5_SYMBOL)
@@ -1835,25 +1859,25 @@ async def _execute_one_action(signal: Signal, classification: dict, raw_text: st
                 tick = None
                 min_dist = 0.30
 
-            # ── ESTRATEGIA C+D para BE imposible ─────────────────────────
-            # Cuando el trader pide MOVE_SL_TO_BE pero el precio actual ya
-            # esta del lado adverso al entry (ej. SELL @ 4677 con ask=4680),
-            # MT5 rechaza SL=entry. En lugar de SKIP simple (mantener SL del
-            # proveedor lejos), aplicamos:
+            # ── Strategy C+D for impossible BE ─────────────────────────────
+            # When the trader asks for MOVE_SL_TO_BE but the current price is
+            # already on the adverse side of the entry (e.g. SELL @ 4677 with
+            # ask=4680), MT5 rejects SL=entry. Instead of simply SKIPPING (keeping
+            # the provider's distant SL), we apply:
             #
-            #   C. SL TRAILING TIGHT desde precio actual:
-            #      SELL: nuevo_sl = ask + min_dist + buffer (ej. ask+0.5)
-            #      BUY:  nuevo_sl = bid - min_dist - buffer
-            #      Solo si MEJORA (mas cerca al precio que el SL actual);
-            #      si SL del proveedor ya esta mas cerca, no tocar.
+            #   C. TIGHT TRAILING SL from the current price:
+            #      SELL: new_sl = ask + min_dist + buffer (e.g. ask+0.5)
+            #      BUY:  new_sl = bid - min_dist - buffer
+            #      Only if it IMPROVES (closer to price than the current SL);
+            #      if the provider's SL is already closer, don't touch it.
             #
-            #   D. NOTIFY URGENT: alerta inmediata al usuario para que
-            #      decida manualmente si el bot decidio aplicar trailing
-            #      tight (porque el BE literal era imposible).
+            #   D. URGENT NOTIFY: immediate alert so the user can decide manually
+            #      whether the bot's tight trailing choice is acceptable (because
+            #      a literal BE was impossible).
             #
-            # Asi limitamos perdida (vs SL del provider que esta lejos) sin
-            # cerrar la pos (que perderia upside si el precio rebota), y el
-            # usuario queda informado de la situacion no-estandar.
+            # This limits the loss (vs the provider's distant SL) without closing
+            # the position (which would lose upside if price bounces), and keeps
+            # the user informed about the non-standard situation.
             BUFFER_USD = 0.5
             moved_be = 0
             moved_trailing = 0
@@ -1864,7 +1888,7 @@ async def _execute_one_action(signal: Signal, classification: dict, raw_text: st
                 if entry is None:
                     continue
 
-                # Validar BE contra precio actual
+                # Validate BE against the current price
                 be_valid = True
                 if tick is not None:
                     if signal.direction == "SELL":
@@ -1875,42 +1899,42 @@ async def _execute_one_action(signal: Signal, classification: dict, raw_text: st
                             be_valid = False
 
                 if be_valid:
-                    # Camino normal: BE = entry
+                    # Normal path: BE = entry
                     pending_actions.enqueue_modify_sl(
                         signal, t, entry, label=f"BE #{t} → {entry:.2f}"
                     )
                     moved_be += 1
                     continue
 
-                # BE imposible → estrategia C: trailing tight desde precio actual
+                # BE impossible → strategy C: tight trailing from the current price
                 if tick is None:
-                    # Sin tick no podemos calcular trailing → SKIP defensivo
+                    # Without a tick we can't calculate trailing → defensive SKIP
                     skipped_no_improvement += 1
                     continue
 
-                # SL actual REAL de este ticket: si gestión ya lo movió antes,
-                # sl_by_ticket lo tiene; si no, el SL del proveedor. Antes esto
-                # leía signal.sl (proveedor), que queda obsoleto cuando un
-                # mensaje previo movió el SL → podía aplicar un SL PEOR que el
-                # que ya estaba en la orden (bug 2026-05-18, consecuencia B).
+                # Actual REAL SL for this ticket: if management already moved it,
+                # sl_by_ticket has it; otherwise use the provider's SL. Before this
+                # read signal.sl (provider), which becomes stale when an earlier
+                # message moved the SL → it could apply a WORSE SL than the one
+                # already on the order (2026-05-18 bug, consequence B).
                 current_sl = signal.sl_by_ticket.get(t, signal.sl)
                 if signal.direction == "SELL":
                     trailing_sl = round(tick.ask + min_dist + BUFFER_USD, 2)
-                    # Solo aplicar si mejora SL actual (mas cerca = menor)
+                    # Only apply if it improves the current SL (closer = lower)
                     improves = current_sl is None or trailing_sl < current_sl
                 else:  # BUY
                     trailing_sl = round(tick.bid - min_dist - BUFFER_USD, 2)
                     improves = current_sl is None or trailing_sl > current_sl
 
                 if not improves:
-                    print(f"[Acción] BE→TRAILING SKIP ticket {t}: trailing "
-                          f"{trailing_sl} no mejora SL actual {current_sl}")
+                    print(f"[Action] BE→TRAILING SKIP ticket {t}: trailing "
+                          f"{trailing_sl} does not improve current SL {current_sl}")
                     skipped_no_improvement += 1
                     continue
 
                 pending_actions.enqueue_modify_sl(
                     signal, t, trailing_sl,
-                    label=f"BE_TRAILING #{t} → {trailing_sl:.2f} (entry={entry:.2f} adverso)"
+                    label=f"BE_TRAILING #{t} → {trailing_sl:.2f} (entry={entry:.2f} adverse)"
                 )
                 moved_trailing += 1
                 trailing_details.append({
@@ -1918,9 +1942,9 @@ async def _execute_one_action(signal: Signal, classification: dict, raw_text: st
                     "current_ask": tick.ask, "current_bid": tick.bid,
                     "previous_sl": current_sl,
                 })
-                print(f"[Acción] BE→TRAILING ticket {t}: BE imposible "
-                      f"(entry={entry:.2f}, ask/bid adverso) → SL trailing "
-                      f"{trailing_sl} (mejora vs anterior {current_sl})")
+                print(f"[Action] BE→TRAILING ticket {t}: BE impossible "
+                      f"(entry={entry:.2f}, adverse ask/bid) → trailing SL "
+                      f"{trailing_sl} (improves on previous {current_sl})")
 
             total_moved = moved_be + moved_trailing
             journal.event(_sig_id(signal), "be_armed_classifier",
@@ -1930,21 +1954,21 @@ async def _execute_one_action(signal: Signal, classification: dict, raw_text: st
                           trailing_details=trailing_details,
                           source="MOVE_SL_TO_BE_action")
 
-            # Migrado a anomaly() — severity=warning, NO dispara notify (el
-            # bot YA aplicó trailing como mejor opción; mata el spam del 19,
-            # donde 8 BE imposibles generaron 8 pushes URGENT). Aparecerá
-            # en el parte de sesión sin interrumpir en el momento.
+            # Migrated to anomaly() — severity=warning, does NOT trigger notify
+            # (the bot ALREADY applied trailing as the best option; kills the
+            # spam on the 19th, where 8 impossible BEs generated 8 URGENT pushes).
+            # It will appear in the session report without interrupting at the time.
             if moved_trailing > 0:
                 journal.anomaly(_sig_id(signal), "sl_be", "warning",
-                                f"BE imposible — SL trailing aplicado a "
-                                f"{moved_trailing} pos",
+                                f"Impossible BE — trailing SL applied to "
+                                f"{moved_trailing} positions",
                                 direction=signal.direction,
                                 n_moved_be=moved_be,
                                 n_moved_trailing=moved_trailing,
                                 n_skipped=skipped_no_improvement)
 
             if total_moved:
-                signal.be_armed = True  # coherente con el be_armed del monitor
+                signal.be_armed = True  # consistent with the monitor's be_armed
                 logger.log_action(signal, action,
                                   await _run(executor.entry_price, signal.market_ticket))
 
@@ -1955,36 +1979,35 @@ async def _execute_one_action(signal: Signal, classification: dict, raw_text: st
             )
         for t in signal.pending_tickets:
             pending_actions.enqueue_modify_sl(
-                signal, t, price, label=f"SL→{price} pend #{t}"
+                signal, t, price, label=f"SL→{price} pending #{t}"
             )
         logger.log_action(signal, action, price)
 
     elif action == "PROTECT_AND_NOTIFY":
-        # Notificar al usuario con contexto completo del trade. NO actuar
-        # automáticamente — el bot solo enseña la situación, el usuario
-        # decide en MT5. Esto cubre el caso del trader diciendo cosas
-        # ambiguas como "secure profits if you're satisfied".
+        # Notify the user with full trade context. DO NOT act automatically —
+        # the bot only shows the situation; the user decides in MT5. This covers
+        # the trader saying ambiguous things like "secure profits if you're satisfied".
         try:
             await notify_ambiguous_decision(signal, classification, raw_text)
         except Exception as e:
-            print(f"[Acción] PROTECT_AND_NOTIFY error: {e}")
+            print(f"[Action] PROTECT_AND_NOTIFY error: {e}")
 
     elif action == "SIGNAL_UPDATED":
-        # Trader dijo "entries cambiaron". Lógica acordada con usuario:
-        #   • Si en profit > $0.5: cerrar todo (asegurar lo ganado)
-        #   • Si flat (entre -2 y +0.5): mover SL a precio actual (no tocar TPs)
-        #   • Si en loss < -$2: NO TOCAR, notificar al usuario
-        # En cualquier caso, también notificar para que el usuario decida si
-        # esperar la nueva señal o ignorar.
+        # Trader said "entries changed". Logic agreed with the user:
+        #   • If profit > $0.5: close everything (secure the gains)
+        #   • If flat (between -2 and +0.5): move SL to current price (don't touch TPs)
+        #   • If loss < -$2: DO NOT TOUCH, notify the user
+        # In any case, also notify so the user can decide whether to wait for the
+        # new signal or ignore it.
         try:
             ctx = signal.build_context()
             pl = ctx.floating_pnl_total
             cur = ctx.current_price
-            print(f"[Acción] SIGNAL_UPDATED: P&L={pl:+.2f} cur={cur} → "
-                  f"{'cierre' if pl > 0.5 else 'SL→precio' if pl > -2 else 'no tocar'}")
+            print(f"[Action] SIGNAL_UPDATED: P&L={pl:+.2f} cur={cur} → "
+                  f"{'close' if pl > 0.5 else 'SL→price' if pl > -2 else 'do not touch'}")
 
             if pl > 0.5:
-                # Cerrar todo — asegurar profit
+                # Close everything — secure the profit
                 for t in signal.all_filled_tickets:
                     pending_actions.enqueue_close_position(
                         signal, t, label=f"SIGNAL_UPDATED close (profit) #{t}"
@@ -1993,16 +2016,16 @@ async def _execute_one_action(signal: Signal, classification: dict, raw_text: st
                 await _finalize_signal(signal, closed_by="SIGNAL_UPDATED",
                                        notes=f"profit secured P&L={pl:+.2f}")
             elif pl > -2 and cur is not None:
-                # Mover SL a precio actual (asegurar BE+, no perder lo poco
-                # que tenemos). Mantener TPs vigentes.
+                # Move SL to current price (secure BE+, don't lose what little
+                # we have). Keep the existing TPs.
                 for t in signal.all_filled_tickets:
                     pending_actions.enqueue_modify_sl(
                         signal, t, cur,
                         label=f"SIGNAL_UPDATED SL→{cur:.2f} (BE+) #{t}"
                     )
-            # Si pl < -2: no tocamos. Solo notify abajo.
+            # If pl < -2: don't touch anything. Only notify below.
 
-            # Notificar siempre (el usuario decide qué hacer ahora)
+            # Always notify (the user decides what to do now)
             await notify_ambiguous_decision(signal, classification, raw_text)
             journal.event(_sig_id(signal), "signal_updated_handled",
                           floating_pnl=pl, current_price=cur,
@@ -2010,57 +2033,57 @@ async def _execute_one_action(signal: Signal, classification: dict, raw_text: st
                                         else "sl_to_current" if pl > -2
                                         else "no_action"))
         except Exception as e:
-            print(f"[Acción] SIGNAL_UPDATED error: {e}")
+            print(f"[Action] SIGNAL_UPDATED error: {e}")
 
     elif action == "HIGH_RISK_WARNING":
-        # Solo notificar — no tocar el trade. La estrategia ya tiene
-        # filtros de high-risk en strategies.py al recibir la señal.
-        # Este handler cubre el caso raro de high-risk anunciado DESPUÉS
-        # del fill (poco común pero el trader lo hace a veces).
+        # Only notify — don't touch the trade. The strategy already has
+        # high-risk filters in strategies.py when the signal arrives.
+        # This handler covers the rare case of high-risk announced AFTER
+        # the fill (uncommon, but the trader does it sometimes).
         try:
             await notify(
                 f"⚠️ HIGH RISK WARNING — {_sig_id(signal)}\n"
-                f"Trader marca este trade como high risk:\n"
+                f"Trader marks this trade as high risk:\n"
                 f"\"{(raw_text or '')[:200]}\"\n"
-                f"Considera reducir lot manualmente si quieres."
+                f"Consider reducing the lot manually if you want."
             )
         except Exception as e:
-            print(f"[Acción] HIGH_RISK_WARNING notify error: {e}")
+            print(f"[Action] HIGH_RISK_WARNING notify error: {e}")
 
 
-# Alias retrocompat: código antiguo que llamaba a _execute_action(sig, dict)
-# sigue funcionando porque _execute_actions detecta el dict y lo envuelve.
+# Backwards-compatible alias: old code calling _execute_action(sig, dict)
+# still works because _execute_actions detects the dict and wraps it.
 _execute_action = _execute_actions
 
 
-# ─── Canal 2 procesado (reutilizable) ─────────────────────────────────────────
+# ─── Channel 2 processing (reusable) ──────────────────────────────────────────
 
-async def _process_canal2_new(msg, label: str = "Canal2"):
-    # Dedup: el poller activo y el event handler pueden ver el mismo mensaje.
-    # _new_msg_already_seen marca como visto atómicamente — el que llega primero
-    # procesa; el segundo retorna aquí sin hacer nada.
+async def _process_canal2_new(msg, label: str = "Channel2"):
+    # Dedup: the active poller and the event handler can see the same message.
+    # _new_msg_already_seen marks it as seen atomically — whoever arrives first
+    # processes it; the second one returns here without doing anything.
     if _new_msg_already_seen("canal2", msg.id):
         return
 
     text = msg.text or ""
 
-    # Mensaje de gestión (reply a una señal)
+    # Management message (reply to a signal)
     if msg.reply_to and msg.reply_to.reply_to_msg_id:
         reply_id = msg.reply_to.reply_to_msg_id
         sig = state.get("canal2", reply_id) or state.get("canal1", reply_id)
         if sig and sig.status == "open":
-            # PRIMERO: si el reply trae TPs/SL reales (formato típico de
-            # Canal 2: "TP1 4689.50\nSL 4701"), actualizar la señal con esos
-            # valores. Sin esto, el bot sigue con los provisionales de
-            # predict_levels y el TP en MT5 queda desalineado del canal.
+            # FIRST: if the reply carries real TPs/SL (typical Channel 2 format:
+            # "TP1 4689.50\nSL 4701"), update the signal with those values.
+            # Without this, the bot keeps the provisional predict_levels values
+            # and the TP in MT5 ends up out of sync with the channel.
             parsed_in_reply = parse_canal2(text)
             _tg_ts = msg.date.isoformat(timespec="seconds") if msg.date else None
             if parsed_in_reply.get("tps") or parsed_in_reply.get("sl"):
-                print(f"[{label}] Reply con niveles reales: {[k for k in ('tps','sl') if k in parsed_in_reply]}")
+                print(f"[{label}] Reply with real levels: {[k for k in ('tps','sl') if k in parsed_in_reply]}")
                 await _update_signal_from_parsed(sig, parsed_in_reply, tg_ts=_tg_ts)
-            # DESPUÉS: pasar por el classifier (con CONTEXTO del trade para
-            # que Gemini decida con info en vivo: dirección, P&L, posiciones
-            # abiertas, TPs, SL, etc.). El regex local sigue actuando primero.
+            # THEN: pass through the classifier (with trade CONTEXT so Gemini
+            # decides using live info: direction, P&L, open positions, TPs, SL,
+            # etc.). The local regex still runs first.
             cl = await classify_async(text, signal=sig)
             await _execute_action(sig, cl, raw_text=text, tg_ts=_tg_ts)
         return
@@ -2074,43 +2097,43 @@ async def _process_canal2_new(msg, label: str = "Canal2"):
 
     direction = parsed["direction"]
 
-    # ── FILTRO 1: Skip RE-ENTER / 14h SELL (estrategias del análisis) ──
+    # ── FILTER 1: Skip RE-ENTER / 14h SELL (strategies from the analysis) ──
     skip, reason = strategies.should_skip_signal(text, direction, "canal2")
     if skip:
-        print(f"\n[{label}] ❌ SEÑAL IGNORADA ({direction}, msg={msg.id}): {reason}")
+        print(f"\n[{label}] ❌ SIGNAL IGNORED ({direction}, msg={msg.id}): {reason}")
         return
 
-    # ── FILTRO 2: Lot multiplier (HIGH RISK → lot/2) ──
+    # ── FILTER 2: Lot multiplier (HIGH RISK → lot/2) ──
     lot_mult, lot_reason = strategies.lot_multiplier_for_signal(text)
     if lot_mult <= 0:
-        print(f"\n[{label}] ❌ SEÑAL IGNORADA ({direction}, msg={msg.id}): lot_mult=0")
+        print(f"\n[{label}] ❌ SIGNAL IGNORED ({direction}, msg={msg.id}): lot_mult=0")
         return
 
     # ── POST-SL momentum (point 4) — TP cap ──
     max_tp_idx = strategies.max_tp_index_for_signal("canal2")
 
-    print(f"\n[{label}] Nueva señal: {direction} (msg={msg.id})"
+    print(f"\n[{label}] New signal: {direction} (msg={msg.id})"
           f"{f' [{lot_reason}]' if lot_reason else ''}"
           f"{f' [post-SL: TP cap idx {max_tp_idx}]' if max_tp_idx is not None else ''}")
 
-    # Calcula el lotaje efectivo (mínimo 0.01)
+    # Calculate the effective lot (minimum 0.01)
     effective_lot = max(0.01, round(config.LOT_SIZE * lot_mult, 2))
 
-    # ── JOURNAL: signal_received antes del fill para medir latencia ──
+    # ── JOURNAL: signal_received before the fill to measure latency ──
     sig_id_pre = f"canal2_{msg.id}"
     signal_received_utc = datetime.utcnow()
-    # tg_to_bot_ms: delay Telegram→bot (campo computado para análisis rápido).
-    # Negativo o muy alto = posible reconexión Telethon, mensaje stale.
+    # tg_to_bot_ms: Telegram→bot delay (computed field for quick analysis).
+    # Negative or very high = possible Telethon reconnection, stale message.
     tg_to_bot_ms = None
     if msg.date:
-        # msg.date viene timezone-aware (UTC); utcnow() es naive UTC. Forzamos
-        # ambos a naive UTC restando tzinfo para no mezclar.
+        # msg.date is timezone-aware (UTC); utcnow() is naive UTC. Force both
+        # to naive UTC by stripping tzinfo so we don't mix them.
         tg_naive = msg.date.replace(tzinfo=None)
         tg_to_bot_ms = int((signal_received_utc - tg_naive).total_seconds() * 1000)
         if tg_to_bot_ms > 10000:
-            print(f"[Canal2] ⚠ tg→bot delay alto: {tg_to_bot_ms}ms "
-                  f"(msg.date={msg.date}). Posible reconexión Telethon — "
-                  f"señal podría estar stale.")
+            print(f"[Channel2] ⚠ high tg→bot delay: {tg_to_bot_ms}ms "
+                  f"(msg.date={msg.date}). Possible Telethon reconnection — "
+                  f"signal may be stale.")
     journal.event(sig_id_pre, "signal_received",
                   channel="canal2", direction=direction,
                   raw_text=text[:500], lot_mult=lot_mult,
@@ -2118,15 +2141,15 @@ async def _process_canal2_new(msg, label: str = "Canal2"):
                   tg_ts=msg.date.isoformat(timespec="seconds") if msg.date else None,
                   tg_to_bot_ms=tg_to_bot_ms)
 
-    # Contexto de mercado (ATR M5x14 + range reciente + precio): permite al
-    # análisis posterior separar fallos de ejecución vs régimen adverso.
+    # Market context (ATR M5x14 + recent range + price): lets later analysis
+    # separate execution failures from adverse market conditions.
     ctx = await _run(compute_market_context, config.MT5_SYMBOL)
     if ctx:
         journal.event(sig_id_pre, "market_context", **ctx)
 
     magic = config.magic_for("canal2")
-    # open_market_with_fill devuelve (ticket, fill_price) en una sola llamada MT5
-    # — evita el round-trip extra de entry_price() (~5ms ahorrados en hot path).
+    # open_market_with_fill returns (ticket, fill_price) in a single MT5 call
+    # — avoids the extra entry_price() round-trip (~5ms saved on the hot path).
     result = await _run(executor.open_market_with_fill, direction, effective_lot,
                         parsed.get("sl"), parsed["tps"][0] if parsed.get("tps") else None,
                         f"c2_{msg.id}", magic)
@@ -2134,17 +2157,17 @@ async def _process_canal2_new(msg, label: str = "Canal2"):
         journal.event(sig_id_pre, "market_fill_failed",
                       reason="executor.open_market returned None")
         journal.anomaly(sig_id_pre, "fill", "critical",
-                        "executor.open_market devolvió None — la señal "
-                        "no abrió posición",
+                        "executor.open_market returned None — the signal "
+                        "did not open a position",
                         channel="canal2", direction=direction)
         return
     ticket, fill_price = result
 
-    # Timestamp justo tras el retorno de MT5 (más preciso que tras llamada extra)
+    # Timestamp right after MT5 returns (more precise than after an extra call)
     market_filled_utc = datetime.utcnow()
     fill_latency_ms = int((market_filled_utc - signal_received_utc).total_seconds() * 1000)
-    # Tick context: bid/ask/spread inmediatamente tras el fill — para luego
-    # poder analizar slippage real, condiciones de mercado en la apertura.
+    # Tick context: bid/ask/spread immediately after the fill — so we can later
+    # analyze real slippage and market conditions at entry.
     tick_ctx = await _run(executor.current_tick_safe)
     journal.event(sig_id_pre, "market_filled",
                   ticket=ticket, price=fill_price, latency_ms=fill_latency_ms,
@@ -2152,11 +2175,11 @@ async def _process_canal2_new(msg, label: str = "Canal2"):
                   ask=tick_ctx.get("ask") if tick_ctx else None,
                   spread=tick_ctx.get("spread") if tick_ctx else None)
 
-    # ── Estrategia Canal 2 (semana de prueba): intra_dca, TPs escalonados ──
-    # N entradas equiespaciadas en el rango. TPs por orden de apertura
-    # (ticket i → tps[i]); -1 en config → None aquí para activar escalonado.
-    # BE_TP_INDEX -1 → sin BE auto (los mensajes del canal lo gestionan vía
-    # classifier). Time-stop sólo notifica (no cierra) según
+    # ── Channel 2 strategy (test week): intra_dca, staggered TPs ───────────
+    # N evenly spaced entries within the range. TPs by opening order
+    # (ticket i → tps[i]); -1 in config → None here to enable staggering.
+    # BE_TP_INDEX -1 → no automatic BE (channel messages handle it via the
+    # classifier). Time-stop only notifies (doesn't close), per
     # STRATEGY_TIME_STOP_NOTIFY_ONLY.
     c2_be_idx = config.STRATEGY_C2_BE_TP_INDEX if config.STRATEGY_C2_BE_TP_INDEX >= 0 else None
     c2_target_tp = (config.STRATEGY_C2_TARGET_TP_INDEX
@@ -2195,13 +2218,13 @@ async def _process_canal2_new(msg, label: str = "Canal2"):
         num_entries=config.STRATEGY_C2_NUM_ENTRIES,
         time_stop_min=config.STRATEGY_C2_TIME_STOP_MIN,
     )
-    # Abre posiciones market extra (modo scale_out, o doble market legacy).
+    # Open extra market positions (scale_out mode, or legacy double market).
     await _open_extra_legs(sig, msg.id)
     await _update_signal_from_parsed(sig, parsed)
     logger.log_signal(sig, parsed)
 
 
-async def _process_canal2_edit(msg, label: str = "Canal2"):
+async def _process_canal2_edit(msg, label: str = "Channel2"):
     text = msg.text or ""
     sig  = state.get("canal2", msg.id)
 
@@ -2210,34 +2233,35 @@ async def _process_canal2_edit(msg, label: str = "Canal2"):
     if not is_canal2_entry(text):
         return
 
-    # Dedup: Telethon a veces re-emite el mismo MessageEdited (mismo edit_date).
-    # Sin esto, llegamos a parsear y re-aplicar SL/TP por nada.
+    # Dedup: Telethon sometimes re-emits the same MessageEdited (same edit_date).
+    # Without this, we'd parse and re-apply SL/TP for nothing.
     if _edit_already_seen("canal2", msg):
-        print(f"[{label}] Edit duplicado msg={msg.id} edit_date={msg.edit_date} — ignorado")
+        print(f"[{label}] Duplicate edit msg={msg.id} edit_date={msg.edit_date} — ignored")
         return
 
     parsed = parse_canal2(text)
     _tg_edit_ts = msg.edit_date.isoformat(timespec="seconds") if msg.edit_date else None
-    print(f"[{label}] Edit señal {msg.id}: {list(parsed.keys())} tg_edit={_tg_edit_ts}")
+    print(f"[{label}] Signal edit {msg.id}: {list(parsed.keys())} tg_edit={_tg_edit_ts}")
     await _update_signal_from_parsed(sig, parsed, tg_ts=_tg_edit_ts)
 
 
-# ─── Canal 2 handlers ─────────────────────────────────────────────────────────
+# ─── Channel 2 handlers ───────────────────────────────────────────────────────
 #
-# DIAGNOSTIC: añadimos un timestamp justo al ENTRAR el handler, antes de
-# CUALQUIER procesamiento. Esto separa:
-#   • Tiempo Telegram→Telethon→handler (delay externo, fuera de nuestro control)
-#   • Tiempo handler→signal_received event (procesamiento nuestro)
-# Sesiones 04-29..05-04 mostraron canal 2 con delay tg→bot 21s mediano vs
-# canal 1 con 1s. Necesitamos saber dónde está exactamente.
+# DIAGNOSTIC: we add a timestamp right when entering the handler, before ANY
+# processing. This separates:
+#   • Telegram→Telethon→handler time (external delay, out of our control)
+#   • handler→signal_received event time (our processing)
+# Sessions 04-29..05-04 showed Channel 2 with a median tg→bot delay of 21s vs
+# Channel 1 at 1s. We need to know exactly where it happens.
 
 def _msg_diag(msg, channel: str, kind: str):
-    """Logea handler_entry con info completa del mensaje para diagnostico.
+    """Logs handler_entry with full message info for diagnostics.
 
-    Captura tipo de mensaje (sticker/text/photo/other), sticker_id si aplica,
-    preview de texto, y reply context. Sin esto es imposible saber por que un
-    mensaje no genero signal_received (visto en sesion 2026-05-06: canal1_19442
-    llego pero no se proceso, sin pista en logs de que tipo era ni por que).
+    Captures message type (sticker/text/photo/other), sticker_id if applicable,
+    a text preview, and reply context. Without this it's impossible to tell why
+    a message didn't generate signal_received (seen in the 2026-05-06 session:
+    canal1_19442 arrived but wasn't processed, with no clue in the logs about
+    its type or why).
     """
     import journal as _j
     try:
@@ -2249,7 +2273,7 @@ def _msg_diag(msg, channel: str, kind: str):
         else:
             delay_ms = None
 
-        # Detectar tipo y capturar info útil
+        # Detect the type and capture useful info
         msg_type = "unknown"
         sticker_id = None
         text_preview = None
@@ -2291,40 +2315,40 @@ def _msg_diag(msg, channel: str, kind: str):
         print(f"[DIAG] error _msg_diag: {e}")
 
 
-@client.on(events.NewMessage(chats=[config.CANAL_2_ID]))
+@_on_new_message(config.CANAL_2_ID)
 async def canal2_new(event):
     _msg_diag(event.message, "canal2", "new")
     await _process_canal2_new(event.message)
 
 
-@client.on(events.MessageEdited(chats=[config.CANAL_2_ID]))
+@_on_edited_message(config.CANAL_2_ID)
 async def canal2_edit(event):
     _msg_diag(event.message, "canal2", "edit")
     await _process_canal2_edit(event.message)
 
 
-# ─── Helpers PUROS de la estrategia C — CLOSE_FIRST canal2 (rescate BE) ───
-# Análisis de 5 señales CLOSE_FIRST perdedoras (19+20 mayo): el peor caso
-# (canal2_12691, −$26.55) tuvo el precio rebotando al entry en 7 segundos
-# pero la lógica clásica ya había cerrado 2 a mercado en pérdida y dejado
-# las 3 restantes hit SL del proveedor. La estrategia C aprovecha el rebote:
-# pone TP=BE en LAS 5 cuando NO hay profit + time-stop 60s defensivo.
+# ─── PURE helpers for strategy C — CLOSE_FIRST Channel 2 (BE rescue) ───────
+# Analysis of 5 losing CLOSE_FIRST signals (May 19+20): the worst case
+# (canal2_12691, −$26.55) had price bouncing back to the entry within 7 seconds,
+# but the classic logic had already closed 2 at market at a loss and left the
+# other 3 to hit the provider's SL. Strategy C exploits the bounce:
+# it sets TP=BE on ALL 5 when there is NO profit, plus a defensive 60s time-stop.
 
 def _close_first_decision(price_vs_entry_pts: float,
                           profit_threshold_pts: float = 0.5) -> str:
-    """Decide la rama de CLOSE_FIRST canal2:
+    """Decides the CLOSE_FIRST branch for canal2:
 
-      "close_half"    → lógica clásica (cerrar mitad a mercado, BE en resto).
-                        Se aplica solo cuando hay profit REAL (> threshold).
-      "set_tp_be_all" → rama RESCATE BE para todas las posiciones + time-stop.
-                        Para los casos en loss o BE donde el proveedor
-                        está cerrando por reversal inminente, no por profit.
+      "close_half"    → classic logic (close half at market, BE on the rest).
+                        Only applied when there is REAL profit (> threshold).
+      "set_tp_be_all" → BE RESCUE branch for all positions + time-stop.
+                        For loss or BE cases where the provider is closing due
+                        to an imminent reversal, not profit.
 
-    Pura — solo decide la rama. La aplicación va en _execute_actions.
+    Pure — only decides the branch. Application happens in _execute_actions.
 
-    profit_threshold_pts: cuánto profit (en puntos) consideramos "real".
-        +0.5 cubre el spread+comisiones típicos de XAUUSD en Vantage.
-        Estrictamente '>'  — en el threshold exacto va a la rama segura.
+    profit_threshold_pts: how much profit (in points) we consider "real".
+        +0.5 covers typical XAUUSD spread + commissions on Vantage.
+        Strictly '>' — at the exact threshold it goes to the safe branch.
     """
     if price_vs_entry_pts > profit_threshold_pts:
         return "close_half"
@@ -2333,19 +2357,19 @@ def _close_first_decision(price_vs_entry_pts: float,
 
 def _safe_tp_be(direction: str, entry: float, current_price: float,
                 stops_level_pts: float, padding_pts: float = 0.05) -> float:
-    """TP=BE seguro que respeta el stops_level del broker.
+    """Safe TP=BE that respects the broker's stops_level.
 
-    MT5 rechaza con INVALID_STOPS (10016) si el TP está demasiado cerca
-    del precio actual. Calculamos:
-        - candidato ideal: entry ± padding (queremos cerrar en BE exacto)
-        - mínimo legal: current_price ± (stops_level + padding)
-    Devolvemos el que esté MÁS LEJOS en la dirección favorable (BUY: max;
-    SELL: min), garantizando que MT5 acepte el MODIFY.
+    MT5 rejects with INVALID_STOPS (10016) if the TP is too close to the
+    current price. We calculate:
+        - ideal candidate: entry ± padding (we want to close at exact BE)
+        - minimum legal: current_price ± (stops_level + padding)
+    We return whichever is FARTHER in the favorable direction (BUY: max;
+    SELL: min), guaranteeing MT5 accepts the MODIFY.
 
-    Para BUY el TP debe estar POR ENCIMA del precio actual + stops_level.
-    Para SELL el TP debe estar POR DEBAJO del precio actual − stops_level.
+    For BUY the TP must be ABOVE current price + stops_level.
+    For SELL the TP must be BELOW current price − stops_level.
 
-    Pura — usable desde tests sin MT5.
+    Pure — usable from tests without MT5.
     """
     if direction == "BUY":
         candidate = entry + padding_pts
@@ -2357,22 +2381,22 @@ def _safe_tp_be(direction: str, entry: float, current_price: float,
         return min(candidate, max_legal)
 
 
-# ─── Helpers PUROS de los detectores Batch C (silent failures de estado) ──
+# ─── PURE helpers for Batch C detectors (silent state failures) ───────────
 
 def _scale_out_fill_summary(n_legs_attempted: int,
                             n_legs_filled: int) -> dict:
-    """Severidad de fallos de fill en _open_extra_legs (modo scale_out).
+    """Severity of fill failures in _open_extra_legs (scale_out mode).
 
-    Antes solo loguebamos cada `scale_out_leg_fill_failed` por separado.
-    Si fallaban TODAS las legs extra, la señal se quedaba con UNA SOLA
-    posicion en vez de N — degeneración silenciosa.
+    Before, we only logged each `scale_out_leg_fill_failed` separately.
+    If ALL extra legs failed, the signal was left with a SINGLE position
+    instead of N — silent degradation.
 
-    Reglas (basadas en cuántas legs faltaron):
-      - 0 attempts            → None (no es scale_out)
-      - filled == 0           → "critical" (todas fallaron)
-      - filled / attempts < 0.5 → "critical" (degradación severa)
-      - filled / attempts < 1.0 → "warning"  (parcial razonable)
-      - 100% filled           → None (caso normal)
+    Rules (based on how many legs were missing):
+      - 0 attempts              → None (not scale_out)
+      - filled == 0             → "critical" (all failed)
+      - filled / attempts < 0.5 → "critical" (severe degradation)
+      - filled / attempts < 1.0 → "warning"  (reasonable partial fill)
+      - 100% filled             → None (normal case)
     """
     if n_legs_attempted == 0:
         return {"severity": None, "fill_ratio": 1.0}
@@ -2387,15 +2411,15 @@ def _scale_out_fill_summary(n_legs_attempted: int,
 
 
 def _dca_monitor_task_anomaly_severity(exc):
-    """Decide si una task de dca_monitor.run() terminada merece anomaly.
+    """Decides whether a finished dca_monitor.run() task deserves an anomaly.
 
-    asyncio.create_task() NO re-lanza excepciones — la task muere en
-    silencio y la señal queda sin vigilancia (TPs, SL, time-stop). Esta
-    es la check que el callback usa para decidir si emitir anomaly.
+    asyncio.create_task() does NOT re-raise exceptions — the task dies silently
+    and the signal is left unmonitored (TPs, SL, time-stop). This is the check
+    the callback uses to decide whether to emit an anomaly.
 
-      - None  (terminó normal)            → None  (señal cerró bien)
-      - CancelledError (shutdown ordenado) → None
-      - cualquier otra excepción          → "critical"
+      - None  (finished normally)            → None  (signal closed well)
+      - CancelledError (orderly shutdown)    → None
+      - any other exception                  → "critical"
     """
     if exc is None:
         return None
@@ -2406,14 +2430,14 @@ def _dca_monitor_task_anomaly_severity(exc):
 
 
 def _detect_state_add_overwrite(new_signal, state_mgr) -> bool:
-    """¿Vamos a sobrescribir una key ya existente en state._signals?
+    """Are we about to overwrite an existing key in state._signals?
 
-    StateManager.add usa `(channel, msg_id)` como key. Si ya existe ese key
-    y apunta a OTRO objeto Signal, el viejo se pierde silenciosamente
-    (resync incorrecto, bug raro de doble proceso, etc.). Re-add del mismo
-    objeto (idempotencia) NO es overwrite.
+    StateManager.add uses `(channel, msg_id)` as the key. If that key already
+    exists and points to a DIFFERENT Signal object, the old one is silently lost
+    (bad resync, rare double-process bug, etc.). Re-adding the same object
+    (idempotence) is NOT an overwrite.
 
-    Pura — no muta state. Se llama ANTES de state.add() en el caller.
+    Pure — doesn't mutate state. Called BEFORE state.add() by the caller.
     """
     key = f"{new_signal.channel}_{new_signal.message_id}"
     existing = state_mgr._signals.get(key)
@@ -2422,23 +2446,23 @@ def _detect_state_add_overwrite(new_signal, state_mgr) -> bool:
     return existing is not new_signal
 
 
-# ─── Helpers PUROS de los detectores Batch B (silent failures de canal) ────
+# ─── PURE helpers for Batch B detectors (silent channel failures) ──────────
 
 def _classify_deleted_msg_impact(channel: str, msg_id: int,
                                   state_mgr) -> dict:
-    """Decide el impacto de un mensaje BORRADO por el canal.
+    """Decides the impact of a message DELETED by the channel.
 
-    Cuando el canal hace delete sobre un mensaje que ya procesamos:
-      - signal_open: era una señal con posición ABIERTA → riesgo alto, el
-        proveedor está retractando un trade que nosotros tenemos vivo.
-      - signal_closed: era una señal ya cerrada → solo informativo.
-      - management: era un alias de canal1 (msg de texto que dispara la
-        gestión) — la posición principal sigue vigente bajo otro msg_id.
-      - unknown: el msg_id no estaba en state — chatter, info, o pre-bot.
+    When the channel deletes a message we already processed:
+      - signal_open: it was a signal with an OPEN position → high risk, the
+        provider is retracting a trade that we still have live.
+      - signal_closed: it was an already closed signal → informational only.
+      - management: it was a canal1 alias (a text message that triggers
+        management) — the main position is still active under another msg_id.
+      - unknown: the msg_id wasn't in state — chatter, info, or pre-bot.
 
-    Diferenciar "management" del "signal_open" requiere comparar contra
-    el msg_id PRINCIPAL del Signal — si match, es la señal; si difiere
-    pero apunta al mismo objeto, es un alias.
+    Distinguishing "management" from "signal_open" requires comparing against
+    the Signal's MAIN msg_id — if it matches, it's the signal; if it differs
+    but points to the same object, it's an alias.
     """
     key = f"{channel}_{msg_id}"
     sig = state_mgr._signals.get(key)
@@ -2447,27 +2471,27 @@ def _classify_deleted_msg_impact(channel: str, msg_id: int,
 
     sig_id_real = f"{sig.channel}_{sig.message_id}"
 
-    # Alias: el msg_id borrado NO es el principal pero apunta al mismo Signal.
+    # Alias: the deleted msg_id is NOT the main one but points to the same Signal.
     if sig.message_id != msg_id:
         return {"kind": "management", "sig_id": sig_id_real}
 
-    # Es el msg_id principal → según status
+    # It's the main msg_id → depends on status
     if sig.status == "open":
         return {"kind": "signal_open", "sig_id": sig_id_real}
     return {"kind": "signal_closed", "sig_id": sig_id_real}
 
 
 def _diff_canal1_edit(prev_signal, new_parsed: dict) -> dict:
-    """Compara el parsed nuevo del edit vs la Signal viva.
+    """Compares the newly parsed edit against the live Signal.
 
-    Canal 1 antes NO tenía handler de MessageEdited (solo canal 2). Si el
-    proveedor editaba el mensaje de texto para corregir TPs/SL, perdíamos
-    el cambio — la posición en MT5 seguía con los niveles viejos. Este
-    helper devuelve qué cambió para decidir si el bot debe alertar.
+    Channel 1 previously had NO MessageEdited handler (only Channel 2 did). If the
+    provider edited the text message to correct TPs/SL, we'd miss the change —
+    the MT5 position kept the old levels. This helper returns what changed so
+    the bot can decide whether to alert.
 
-    Ausencia de un campo en `new_parsed` (parser no lo encontró en el
-    texto editado) NO cuenta como cambio — el parser puede extraer menos
-    info de un edit que del texto original sin que haya nada que actualizar.
+    Absence of a field in `new_parsed` (the parser didn't find it in the edited
+    text) does NOT count as a change — the parser can extract less info from an
+    edit than from the original text without anything needing an update.
     """
     sl_changed = ("sl" in new_parsed
                   and new_parsed["sl"] != prev_signal.sl)
@@ -2507,18 +2531,18 @@ def _diff_canal1_edit(prev_signal, new_parsed: dict) -> dict:
 
 
 def _strict_vs_loose_canal1_filter(text: str) -> dict:
-    """Compara is_canal1_signal_text (STRICT actual) vs la lógica LOOSE previa.
+    """Compares is_canal1_signal_text (current STRICT) with the previous LOOSE logic.
 
-    Tras commit d4bf1a6 endurecimos el filtro para exigir TP con nivel
-    numérico (cerró el bug canal1_19778, que abrió 4 posiciones naked sobre
-    un "GOLD UPDATE"). Loggear los casos donde LOOSE pasaba y STRICT
-    rechaza nos da dos beneficios:
-      a) Visibilidad de cuántos chatter mensajes filtra bien el strict.
-      b) Detección rápida si un día STRICT rechaza una señal real
-         (regresión del filtro — habría que ajustar el regex).
+    After commit d4bf1a6 we tightened the filter to require a TP with a numeric
+    level (closing the canal1_19778 bug, which opened 4 naked positions on a
+    "GOLD UPDATE"). Logging cases where LOOSE passed but STRICT rejects gives
+    us two benefits:
+      a) Visibility into how many chatter messages strict filters out correctly.
+      b) Quick detection if STRICT ever rejects a real signal
+         (filter regression — the regex would need adjusting).
 
-    LOOSE = (BUY|SELL|LONG|SHORT) + (XAU|GOLD|ORO) + 'TP' como substring.
-    STRICT = lo mismo pero 'TP' con nivel numérico (regex).
+    LOOSE = (BUY|SELL|LONG|SHORT) + (XAU|GOLD|ORO) + 'TP' as a substring.
+    STRICT = same but 'TP' with a numeric level (regex).
     """
     import re as _re_b3
     t = (text or "").upper()
@@ -2534,18 +2558,18 @@ def _strict_vs_loose_canal1_filter(text: str) -> dict:
     }
 
 
-# ─── Canal 1 handlers ─────────────────────────────────────────────────────────
+# ─── Channel 1 handlers ───────────────────────────────────────────────────────
 
 def _standalone_mgmt_route(n_open_signals: int, has_actionable: bool) -> str:
-    """Decide qué hacer con un mensaje de gestión de canal1 SIN reply.
+    """Decides what to do with a canal1 management message WITHOUT a reply.
 
-    Un mensaje suelto (no-reply) no dice explícitamente a qué señal se
-    refiere. Regla acordada con el usuario: solo se EJECUTA una acción si el
-    destino es INEQUÍVOCO — exactamente una señal canal1 abierta. Con >1
-    abiertas el bot no sabe a cuál va → notifica al usuario para que decida.
-    Sin acción accionable (chatter / informativo) → solo se registra.
+    A standalone (no-reply) message doesn't explicitly say which signal it
+    refers to. Rule agreed with the user: an action is only EXECUTED when the
+    target is UNAMBIGUOUS — exactly one open canal1 signal. With more than one
+    open, the bot can't tell which one → it notifies the user to decide.
+    With no actionable content (chatter / informational) → just log it.
 
-    Devuelve: "apply" | "notify" | "log".
+    Returns: "apply" | "notify" | "log".
     """
     if not has_actionable:
         return "log"
@@ -2553,28 +2577,28 @@ def _standalone_mgmt_route(n_open_signals: int, has_actionable: bool) -> str:
         return "apply"
     if n_open_signals >= 2:
         return "notify"
-    return "log"   # 0 señales abiertas → nada que gestionar
+    return "log"   # 0 open signals → nothing to manage
 
 
 async def _handle_canal1_standalone(msg, text: str, sig_id: str):
-    """Procesa un mensaje suelto (no-reply, no-señal) de canal1.
+    """Processes a standalone (no-reply, non-signal) canal1 message.
 
-    Antes estos mensajes se descartaban SIEMPRE como 'text_not_canal1_signal'
-    — y con ellos órdenes de gestión que el canal manda sin responder a la
-    señal ("close in profits", "move sl..."). Ahora se clasifican. Ver
-    _standalone_mgmt_route para la regla del destino.
+    Previously these messages were ALWAYS discarded as 'text_not_canal1_signal'
+    — along with them, management orders the channel sends without replying to
+    the signal ("close in profits", "move sl..."). Now they are classified.
+    See _standalone_mgmt_route for the target rule.
     """
     txt_preview = (text or "")[:120].replace("\n", " | ")
     open_c1 = state.open_signals("canal1")
 
     if not open_c1:
-        # Sin señal canal1 abierta no hay nada que gestionar — solo registrar.
+        # With no open canal1 signal there's nothing to manage — just log it.
         journal.event(sig_id, "msg_dropped",
                       reason="text_not_canal1_signal",
                       text_preview=txt_preview)
         return
 
-    # Clasificar con la señal más reciente como contexto del trade.
+    # Classify using the most recent signal as trade context.
     cl = await classify_async(text, signal=open_c1[0])
     actionable = [a for a in cl
                   if a.get("action") not in ("INFORMATIONAL", None)]
@@ -2591,57 +2615,298 @@ async def _handle_canal1_standalone(msg, text: str, sig_id: str):
                       actions=[a.get("action") for a in actionable],
                       text_preview=txt_preview)
         await _execute_action(target, cl, raw_text=text)
-    else:  # notify — destino ambiguo (>1 señal canal1 abierta)
+    else:  # notify — ambiguous target (>1 open canal1 signal)
         open_ids = [_sig_id(s) for s in open_c1]
         journal.event(sig_id, "standalone_mgmt_ambiguous",
                       n_open=len(open_c1), open_signals=open_ids,
                       actions=[a.get("action") for a in actionable],
                       text_preview=txt_preview)
-        # Capa de anomalía estructurada para el ledger (T3 del plan).
-        # warning → no auto-notify; el notify rico de abajo se mantiene
-        # porque este caso REQUIERE acción humana y el texto rico es
-        # más útil que el genérico de _notify_critical.
+        # Structured anomaly layer for the ledger (plan item T3).
+        # warning → no auto-notify; the rich notify below is kept because this
+        # case REQUIRES human action and the rich text is more useful than the
+        # generic one from _notify_critical.
         journal.anomaly(sig_id, "channel_msg", "warning",
-                        f"mensaje accionable canal1 con destino ambiguo "
-                        f"({len(open_c1)} señales abiertas) — requiere "
-                        f"acción humana",
+                        f"actionable canal1 message with ambiguous target "
+                        f"({len(open_c1)} open signals) — requires "
+                        f"human action",
                         n_open=len(open_c1), open_signals=open_ids,
                         actions=[a.get("action") for a in actionable])
         try:
             asyncio.create_task(notify(
-                f"⚠ Canal1: mensaje de gestión SIN reply, destino AMBIGUO.\n\n"
-                f"Texto: {text[:200]}\n"
-                f"Acción(es) detectada(s): "
+                f"⚠ Channel 1: management message WITHOUT reply, AMBIGUOUS target.\n\n"
+                f"Text: {text[:200]}\n"
+                f"Action(s) detected: "
                 f"{[a.get('action') for a in actionable]}\n"
-                f"Señales canal1 abiertas ({len(open_c1)}): "
+                f"Open canal1 signals ({len(open_c1)}): "
                 f"{', '.join(open_ids)}\n\n"
-                f"El bot NO actuó — no sabe a cuál se refiere. Revísalo en "
-                f"MT5 y aplica la gestión manualmente si corresponde."
+                f"The bot did NOT act — it can't tell which one is meant. Review it in "
+                f"MT5 and apply the management manually if appropriate."
             ))
         except Exception:
             pass
 
 
+# ─── PipCommander: Gemini as the source of truth ─────────────────────────────
+# A single handler (canal1) receives ALL new messages and Gemini decides the
+# intent. We don't use stickers or structured TP/SL parsing.
+
+async def _ai_context() -> tuple[str, list]:
+    sigs = state.open_signals("canal1") + state.open_signals("canal2")
+    if not sigs:
+        return "none", []
+    parts = []
+    for s in sigs:
+        parts.append(f"{s.direction} {_sig_id(s)} tickets={s.all_filled_tickets}")
+    return "; ".join(parts), sigs
+
+
+async def _ai_open_position(sig_id: str, action: str, msg, raw_text: str,
+                            cl: dict, positions: str):
+    direction = "BUY" if action.endswith("BUY") else "SELL"
+    adding = action.startswith("ADD_")
+    sigs = state.open_signals("canal1") + state.open_signals("canal2")
+    if adding and not sigs:
+        adding = False  # defense: ADD with no open signal is treated as OPEN
+    label = "ADD" if adding else "OPEN"
+    conf = float(cl.get("confidence") or 0.0)
+    reason = cl.get("reasoning") or ""
+
+    journal.event(sig_id, "ai_action", action=action, label=label,
+                  direction=direction, confidence=conf, reasoning=reason,
+                  dry_run=config.AI_DRY_RUN, positions_before=positions)
+
+    # Size from account equity + RISK_PERCENT (capped by MAX_RISK_PERCENT for
+    # stacked ADDs). No fixed lot size in AI mode.
+    sizing = await _run(executor.risk_sizing_info, direction, adding, None)
+    lot = sizing.get("lot")
+    journal.event(sig_id, "ai_risk_sizing", action=action, adding=adding, **sizing)
+
+    if config.AI_DRY_RUN:
+        lot_text = f"lot={lot}" if lot else "lot=n/a (no MT5 data)"
+        await notify(f"🤖 AI DRY RUN — would {label} {direction} XAUUSD {lot_text}\n"
+                     f"Msg: {(raw_text or '')[:140]}\n"
+                     f"Reason: {reason} (conf {conf:.2f})")
+        return
+
+    if not lot:
+        why = sizing.get("reason") or "no risk budget"
+        await notify(f"⛔ AI {label} {direction} NOT executed — {why}. "
+                     f"Msg: {(raw_text or '')[:140]}")
+        return
+
+    result = await _run(executor.open_market_with_fill, direction, lot,
+                        None, None, f"c1_{msg.id}", config.magic_for("canal1"))
+    if not result:
+        journal.event(sig_id, "ai_open_failed", action=action, direction=direction)
+        await notify(f"❌ AI {label} {direction} failed — MT5 returned no fill. "
+                     f"Check the terminal.")
+        return
+
+    ticket, fill = result
+    now = datetime.utcnow()
+    sig = Signal(
+        channel="canal1",
+        message_id=msg.id,
+        direction=direction,
+        market_ticket=ticket,
+        market_fill_price=fill,
+        entry_mode="market_only",
+        time_stop_at=None,
+        adverse_action=config.STRATEGY_C1_ADVERSE_ACTION,
+    )
+    state.add(sig)
+    journal.begin_trade(
+        _sig_id(sig),
+        channel="canal1",
+        direction=direction,
+        signal_received_utc=now.isoformat(timespec="milliseconds"),
+        market_filled_utc=now.isoformat(timespec="milliseconds"),
+        fill_latency_ms=0,
+        market_entry_price=fill,
+        adverse_action=config.STRATEGY_C1_ADVERSE_ACTION,
+    )
+    await notify(f"✅ AI {label} {direction} XAUUSD lot={lot} — ticket {ticket} @ {fill}\n"
+                 f"Riesgo: {sizing.get('risk_percent')}% "
+                 f"(cap {sizing.get('max_risk_percent')}%)\n"
+                 f"Reason: {reason} (conf {conf:.2f})")
+
+
+async def _ai_apply_level(sig_id: str, action: str, price, raw_text: str,
+                          cl: dict, positions: str):
+    conf = float(cl.get("confidence") or 0.0)
+    reason = cl.get("reasoning") or ""
+    if price is None:
+        journal.event(sig_id, "ai_action_skipped", action=action,
+                      reason="missing_price", confidence=conf)
+        await notify(f"⚠️ AI detected {action} but gave no price — not applied.\n"
+                     f"Msg: {(raw_text or '')[:140]}")
+        return
+
+    sigs = state.open_signals("canal1") + state.open_signals("canal2")
+    journal.event(sig_id, "ai_action", action=action, price=price,
+                  confidence=conf, reasoning=reason,
+                  dry_run=config.AI_DRY_RUN, positions_before=positions)
+
+    if not sigs:
+        await notify(f"⚠️ AI detected {action} {price} but there are no open "
+                     f"positions — ignored.")
+        return
+    if config.AI_DRY_RUN:
+        await notify(f"🤖 AI DRY RUN — would {action} {price} on "
+                     f"{len(sigs)} signal(s)\nReason: {reason} (conf {conf:.2f})")
+        return
+
+    for s in sigs:
+        for t in s.all_filled_tickets:
+            if action == "SET_SL":
+                pending_actions.enqueue_modify_sl(
+                    s, t, price, label=f"AI SL→{price} #{t}")
+            else:
+                pending_actions.enqueue_modify_tp(
+                    s, t, price, label=f"AI TP→{price} #{t}")
+        logger.log_action(s, "MOVE_SL_TO_PRICE" if action == "SET_SL" else "SET_TP",
+                          price)
+    await notify(f"✅ AI {action} {price} queued for {len(sigs)} signal(s)\n"
+                 f"Reason: {reason} (conf {conf:.2f})")
+
+
+async def _ai_close_partial(sig_id: str, raw_text: str, cl: dict, positions: str):
+    """Trim a stacked position. "Start closing" never flattens the whole stack."""
+    conf = float(cl.get("confidence") or 0.0)
+    reason = cl.get("reasoning") or ""
+    raw_fraction = cl.get("fraction")
+    try:
+        fraction = (float(raw_fraction) if raw_fraction is not None
+                    else config.AI_PARTIAL_DEFAULT_FRACTION)
+    except (TypeError, ValueError):
+        fraction = config.AI_PARTIAL_DEFAULT_FRACTION
+    fraction = max(0.01, min(1.0, fraction))
+
+    sigs = state.open_signals("canal1") + state.open_signals("canal2")
+    journal.event(sig_id, "ai_action", action="CLOSE_PARTIAL", fraction=fraction,
+                  confidence=conf, reasoning=reason, dry_run=config.AI_DRY_RUN,
+                  n_open=len(sigs), positions_before=positions)
+
+    if not sigs:
+        await notify("ℹ️ AI requested CLOSE_PARTIAL but there are no open positions.")
+        return
+    if config.AI_DRY_RUN:
+        await notify(f"🤖 AI DRY RUN — would CLOSE_PARTIAL {fraction:.0%} "
+                     f"({len(sigs)} signal(s))\nReason: {reason} (conf {conf:.2f})")
+        return
+
+    ok = 0
+    failed = 0
+    for s in sigs:
+        for t in s.all_filled_tickets:
+            rc = await _run(executor.close_position_partial_rc, t, fraction, s.magic)
+            journal.event(_sig_id(s), "ai_partial_close", ticket=t,
+                          fraction=fraction, retcode=rc)
+            if rc == executor.mt5.TRADE_RETCODE_DONE:
+                ok += 1
+            else:
+                failed += 1
+    # The signal stays OPEN: the rest of the stack keeps running until
+    # PipCommander says "close all".
+    await notify(f"✅ AI CLOSE_PARTIAL {fraction:.0%} — {ok} position(s) reduced"
+                 + (f", {failed} failed" if failed else "") + "\n"
+                 + f"Reason: {reason} (conf {conf:.2f})")
+
+
+async def _ai_close_all(sig_id: str, raw_text: str, cl: dict, positions: str):
+    conf = float(cl.get("confidence") or 0.0)
+    reason = cl.get("reasoning") or ""
+    sigs = state.open_signals("canal1") + state.open_signals("canal2")
+    journal.event(sig_id, "ai_action", action="CLOSE_ALL", confidence=conf,
+                  reasoning=reason, dry_run=config.AI_DRY_RUN,
+                  n_open=len(sigs), positions_before=positions)
+
+    if not sigs:
+        await notify("ℹ️ AI requested CLOSE_ALL but there are no open positions.")
+        return
+    if config.AI_DRY_RUN:
+        await notify(f"🤖 AI DRY RUN — would CLOSE_ALL ({len(sigs)} signal(s))\n"
+                     f"Reason: {reason} (conf {conf:.2f})")
+        return
+
+    for s in sigs:
+        await _execute_actions(
+            s,
+            [{"action": "CLOSE_ALL", "confidence": conf, "reasoning": reason}],
+            raw_text=raw_text,
+        )
+    await notify(f"✅ AI CLOSE_ALL queued for {len(sigs)} signal(s)\n"
+                 f"Reason: {reason} (conf {conf:.2f})")
+
+
+async def _process_ai_intent(msg, sig_id: str):
+    raw_text = (msg.message or msg.text or "").strip()
+    if not raw_text:
+        journal.event(sig_id, "msg_dropped", reason="ai_empty_message")
+        return
+
+    tick = await _run(executor.current_tick_safe)
+    price = tick.get("mid") if tick else None
+    positions, _ = await _ai_context()
+
+    actions = await ai_intent.classify_intent_async(raw_text, price=price,
+                                                    positions=positions)
+    journal.event(sig_id, "ai_intent", price=price, positions=positions,
+                  actions=[a.get("action") for a in actions],
+                  fractions=[a.get("fraction") for a in actions],
+                  confidences=[a.get("confidence") for a in actions],
+                  reasonings=[a.get("reasoning") for a in actions],
+                  dry_run=config.AI_DRY_RUN)
+
+    for cl in actions:
+        action = cl.get("action", "INFORMATIONAL")
+        conf = float(cl.get("confidence") or 0.0)
+        if action == "INFORMATIONAL":
+            if cl.get("_gemini_failed"):
+                await notify(f"⚠️ Gemini failed — message left unclassified: "
+                             f"{(raw_text or '')[:140]}")
+            continue
+        if cl.get("_gemini_failed") or conf < config.AI_MIN_CONFIDENCE:
+            await notify(f"⚠️ AI low confidence ({conf:.2f}) for {action} — "
+                         f"NOT executed. Msg: {(raw_text or '')[:140]}")
+            continue
+
+        if action in ("OPEN_BUY", "OPEN_SELL", "ADD_BUY", "ADD_SELL"):
+            await _ai_open_position(sig_id, action, msg, raw_text, cl, positions)
+        elif action in ("SET_SL", "SET_TP"):
+            await _ai_apply_level(sig_id, action, cl.get("price"), raw_text,
+                                  cl, positions)
+        elif action == "CLOSE_PARTIAL":
+            await _ai_close_partial(sig_id, raw_text, cl, positions)
+        elif action == "CLOSE_ALL":
+            await _ai_close_all(sig_id, raw_text, cl, positions)
+
+
 async def _process_canal1_new(msg):
     sig_id = f"canal1_{msg.id}"
 
-    # Dedup: poller + event handler comparten despacho.
+    # Dedup: poller + event handler share dispatch.
     if _new_msg_already_seen("canal1", msg.id):
         return
 
-    # Sticker → entrada inmediata
+    # AI mode (PipCommander): one message, one classification.
+    if config.AI_INTENT_MODE:
+        await _process_ai_intent(msg, sig_id)
+        return
+
+    # Sticker → immediate entry
     if msg.sticker:
         await _handle_canal1_sticker(msg)
         return
 
     text = msg.text or ""
 
-    # Mensaje de gestión (reply a una señal)
+    # Management message (reply to a signal)
     if msg.reply_to and msg.reply_to.reply_to_msg_id:
         reply_id = msg.reply_to.reply_to_msg_id
         sig = state.get("canal1", reply_id) or state.get("canal2", reply_id)
         if sig and sig.status == "open":
-            # Gemini con contexto del trade (dirección, P&L, posiciones, etc.)
+            # Gemini with trade context (direction, P&L, positions, etc.)
             cl = await classify_async(text, signal=sig)
             await _execute_action(sig, cl, raw_text=text)
         else:
@@ -2651,33 +2916,33 @@ async def _process_canal1_new(msg):
                           text_preview=(text or "")[:120].replace("\n", " | "))
         return
 
-    # Texto con TP/SL que sigue al sticker
+    # Text with TP/SL that follows the sticker
     if is_canal1_signal_text(text):
         await _handle_canal1_text(msg, text)
     else:
-        # B3 (Batch B): detectar si STRICT rechaza un texto que LOOSE
-        # habría aceptado. Sin esto, el tightening del filtro
-        # is_canal1_signal_text (commit d4bf1a6 — cerró bug canal1_19778)
-        # es invisible en logs. Queremos:
-        #   1) Confirmar que STRICT bloquea el chatter como esperábamos.
-        #   2) Detectar inmediatamente si STRICT bloquea una señal real
-        #      (regresión del filtro — habría que ajustar regex).
+        # B3 (Batch B): detect if STRICT rejects text that LOOSE would have
+        # accepted. Without this, tightening the is_canal1_signal_text filter
+        # (commit d4bf1a6 — closed the canal1_19778 bug) is invisible in logs.
+        # We want to:
+        #   1) Confirm STRICT blocks chatter as expected.
+        #   2) Immediately detect if STRICT blocks a real signal
+        #      (filter regression — the regex would need adjusting).
         try:
             cmp = _strict_vs_loose_canal1_filter(text)
             if cmp["strict_blocked_loose_signal"]:
                 journal.anomaly(sig_id, "channel_msg", "info",
-                                "filtro STRICT canal1 rechazó un texto "
-                                "que el LOOSE aceptaba — verificar que no "
-                                "sea una señal real con formato distinto",
+                                "canal1 STRICT filter rejected text that "
+                                "LOOSE accepted — check that it isn't a real "
+                                "signal in a different format",
                                 text_preview=text[:200].replace("\n", " | "))
         except Exception:
             pass
 
-        # Texto suelto de canal1 que NO es señal: chatter ("Gold crazy today")
-        # o gestión sin reply ("close in profits"). Antes se descartaba
-        # siempre — se perdían órdenes de gestión que el canal manda sin
-        # responder a la señal. Ahora se clasifica y, si el destino es
-        # inequívoco, se aplica (ver _handle_canal1_standalone).
+        # Standalone canal1 text that is NOT a signal: chatter ("Gold crazy today")
+        # or management without a reply ("close in profits"). Previously it was
+        # always discarded — management orders sent without replying to the signal
+        # were lost. Now it's classified and, if the target is unambiguous,
+        # applied (see _handle_canal1_standalone).
         await _handle_canal1_standalone(msg, text, sig_id)
 
 
@@ -2688,21 +2953,21 @@ async def canal1_new(event):
 
 
 async def _process_canal1_edit(msg):
-    """Procesa MessageEdited de canal1.
+    """Processes MessageEdited for canal1.
 
-    Antes canal1 NO tenía handler de edits (solo canal2). Si el proveedor
-    editaba el texto de una señal para corregir TPs/SL, perdíamos el
-    cambio y la posición MT5 seguía con los niveles viejos. Es exactamente
-    el tipo de fallo silencioso del Batch B — el bot no se entera de que
-    los niveles cambiaron y solo reaccionamos al SL/TP viejo.
+    Previously canal1 had NO edit handler (only canal2 did). If the provider
+    edited a signal's text to correct TPs/SL, we'd miss the change and the MT5
+    position kept the old levels. That's exactly the kind of silent failure
+    Batch B covers — the bot doesn't learn the levels changed and only reacts
+    to the old SL/TP.
 
-    Comportamiento:
-      1. Solo si el msg_id pertenece a una señal/alias canal1 viva.
-      2. Re-parsear el texto del edit.
-      3. _diff_canal1_edit decide si hubo cambio material.
-      4. Si sí → emitir warning anomaly (no auto-apply: cambiar SL/TP
-         remotamente en MT5 sin confirmación del usuario es arriesgado,
-         puede haber un typo del proveedor). El operador decide en MT5.
+    Behavior:
+      1. Only if the msg_id belongs to a live canal1 signal/alias.
+      2. Re-parse the edited text.
+      3. _diff_canal1_edit decides whether there was a material change.
+      4. If so → emit a warning anomaly (no auto-apply: changing SL/TP remotely
+         in MT5 without user confirmation is risky; the provider may have made
+         a typo). The operator decides in MT5.
     """
     sig = state.get("canal1", msg.id)
     if sig is None or sig.status != "open":
@@ -2712,7 +2977,7 @@ async def _process_canal1_edit(msg):
     if not text:
         return
 
-    # Dedup de Telethon: a veces re-emite el mismo edit
+    # Telethon dedup: it sometimes re-emits the same edit
     if _edit_already_seen("canal1", msg):
         return
 
@@ -2732,19 +2997,19 @@ async def _process_canal1_edit(msg):
     if not diff["material_change"]:
         return
 
-    # Cambio material → anomaly + notify rico (la posición MT5 sigue con
-    # los niveles VIEJOS, el operador tiene que decidir si reajustar)
+    # Material change → anomaly + rich notify (the MT5 position still has the
+    # OLD levels, so the operator must decide whether to readjust)
     severity = "critical" if diff["direction_changed"] else "warning"
     journal.anomaly(sig_id, "channel_msg", severity,
-                    "canal1 editó el mensaje de señal — niveles cambiaron "
-                    "tras la apertura, MT5 NO se actualiza automáticamente",
+                    "canal1 edited the signal message — levels changed after "
+                    "entry, MT5 is NOT updated automatically",
                     source_msg_id=msg.id,
                     previous=diff["previous"], new=diff["new"],
                     sl_changed=diff["sl_changed"],
                     tps_changed=diff["tps_changed"],
                     direction_changed=diff["direction_changed"])
 
-    # Notify rico: contexto humano sobre qué cambió y qué hacer
+    # Rich notify: human context about what changed and what to do
     changes = []
     if diff["sl_changed"]:
         changes.append(f"SL: {diff['previous']['sl']} → {diff['new']['sl']}")
@@ -2753,8 +3018,8 @@ async def _process_canal1_edit(msg):
             f"TPs: {diff['previous']['tps']} → {diff['new']['tps']}")
     if diff["direction_changed"]:
         changes.append(
-            f"⚠ DIRECCIÓN: {diff['previous']['direction']} → "
-            f"{diff['new']['direction']} (revisar URGENTE)")
+            f"⚠ DIRECTION: {diff['previous']['direction']} → "
+            f"{diff['new']['direction']} (review URGENTLY)")
     if diff["range_changed"]:
         prev_rng = (diff["previous"]["range_low"],
                     diff["previous"]["range_high"])
@@ -2763,50 +3028,49 @@ async def _process_canal1_edit(msg):
 
     try:
         asyncio.create_task(notify(
-            f"📝 Canal 1: edición de mensaje señal {sig_id}\n"
+            f"📝 Channel 1: signal message edit {sig_id}\n"
             f"\n"
-            f"Cambios: \n  • " + "\n  • ".join(changes) + "\n"
+            f"Changes: \n  • " + "\n  • ".join(changes) + "\n"
             f"\n"
-            f"La posición MT5 NO se ha actualizado automáticamente.\n"
-            f"Revisa el ticket #{sig.market_ticket} y ajusta si procede."
+            f"The MT5 position has NOT been updated automatically.\n"
+            f"Review ticket #{sig.market_ticket} and adjust if appropriate."
         ))
     except Exception:
         pass
 
 
-@client.on(events.MessageEdited(chats=[config.CANAL_1_ID]))
+@_on_edited_message(*([] if config.AI_INTENT_MODE else [config.CANAL_1_ID]))
 async def canal1_edit(event):
     _msg_diag(event.message, "canal1", "edit")
     await _process_canal1_edit(event.message)
 
 
-@client.on(events.MessageDeleted(chats=[config.CANAL_1_ID, config.CANAL_2_ID]))
+@_on_deleted_message(config.CANAL_1_ID, config.CANAL_2_ID)
 async def channel_message_deleted(event):
-    """El canal borra un mensaje que ya procesamos.
+    """The channel deletes a message we already processed.
 
-    Antes el bot no se enteraba — si el proveedor retractaba una señal
-    (delete del mensaje original) seguíamos con la posición abierta sin
-    ninguna alerta. Ahora clasificamos el impacto y notificamos según
-    severidad.
+    Previously the bot had no idea — if the provider retracted a signal
+    (deleting the original message) we kept the open position with no alert.
+    Now we classify the impact and notify according to severity.
 
-    Notas Telethon:
-      - event.deleted_ids: lista de int (msg_ids borrados).
-      - event.chat_id: ID del chat. Telethon a veces no resuelve canal por
-        deleted_ids, por lo que comprobamos AMBOS canales para cada id.
+    Telethon notes:
+      - event.deleted_ids: list of ints (deleted msg_ids).
+      - event.chat_id: chat ID. Telethon sometimes can't resolve the channel
+        from deleted_ids, so we check BOTH channels for each id.
     """
     try:
         chat_id = event.chat_id
     except Exception:
         chat_id = None
 
-    # Determinar canal por chat_id, con fallback a probar los dos
+    # Determine the channel by chat_id, falling back to checking both
     candidate_channels = []
     if chat_id == config.CANAL_1_ID:
         candidate_channels = ["canal1"]
     elif chat_id == config.CANAL_2_ID:
         candidate_channels = ["canal2"]
     else:
-        # Telethon a veces no resuelve correctamente, probamos los 2
+        # Telethon sometimes doesn't resolve it correctly, so try both
         candidate_channels = ["canal1", "canal2"]
 
     for msg_id in (event.deleted_ids or []):
@@ -2819,8 +3083,8 @@ async def channel_message_deleted(event):
                 impact_channel = ch
                 break
         if impact is None:
-            # Mensaje borrado de canal que NO procesamos — chatter, info,
-            # mensaje pre-bot. Solo logueamos con bajo detalle (no anomaly).
+            # Deleted channel message we did NOT process — chatter, info, or a
+            # pre-bot message. Only log it with low detail (no anomaly).
             journal.event(f"{candidate_channels[0]}_{msg_id}",
                           "channel_msg_deleted",
                           chat_id=chat_id, kind="unknown")
@@ -2833,24 +3097,24 @@ async def channel_message_deleted(event):
                       channel=impact_channel)
 
         if kind == "signal_open":
-            # CRÍTICO: el proveedor retractó una señal con posición viva
+            # CRITICAL: the provider retracted a signal with a live position
             journal.anomaly(sig_id, "channel_msg", "critical",
-                            "canal borró el mensaje de una señal con "
-                            "posición ABIERTA — proveedor retractó el "
-                            "trade, MT5 sigue con la posición viva",
+                            "channel deleted the message of a signal with an "
+                            "OPEN position — provider retracted the trade, "
+                            "MT5 still has the live position",
                             msg_id=msg_id, channel=impact_channel)
         elif kind == "signal_closed":
-            # Histórico, no urgente, pero queda registrado en el journal
+            # Historical, not urgent, but still recorded in the journal
             journal.anomaly(sig_id, "channel_msg", "info",
-                            "canal borró el mensaje de una señal ya "
-                            "cerrada — solo informativo",
+                            "channel deleted the message of an already "
+                            "closed signal — informational only",
                             msg_id=msg_id, channel=impact_channel)
         elif kind == "management":
-            # Borraron un msg de gestión que ya aplicamos — pueden estar
-            # corrigiendo algo. Warning para revisar contexto.
+            # They deleted a management message we already applied — they may be
+            # correcting something. Warning so we review the context.
             journal.anomaly(sig_id, "channel_msg", "warning",
-                            "canal borró un mensaje (alias) de la señal — "
-                            "puede ser corrección de gestión",
+                            "channel deleted a signal message (alias) — "
+                            "may be a management correction",
                             msg_id=msg_id, channel=impact_channel)
 
 
@@ -2863,76 +3127,75 @@ async def _handle_canal1_sticker(msg):
     elif sticker_id == config.CANAL1_SELL_STICKER_ID:
         direction = "SELL"
     else:
-        # Sticker no es uno de los IDs de BUY/SELL configurados. Antes solo
-        # se printeaba a consola y el evento se perdia — no quedaba rastro
-        # en el journal, asi que era imposible diagnosticar despues "por que
-        # no se abrio esta operacion" (visto en sesion 2026-05-06).
-        # Ahora lo logueamos para poder detectar variantes nuevas de stickers.
-        print(f"[Canal1] Sticker desconocido ID={sticker_id} (msg={msg.id})")
-        print(f"         → Si es BUY:  añade CANAL1_BUY_STICKER_ID={sticker_id} al .env")
-        print(f"         → Si es SELL: añade CANAL1_SELL_STICKER_ID={sticker_id} al .env")
+        # Sticker isn't one of the configured BUY/SELL IDs. Previously it was
+        # only printed to the console and the event was lost — no trace in the
+        # journal, making it impossible to diagnose later "why this trade didn't
+        # open" (seen in the 2026-05-06 session). We now log it so new sticker
+        # variants can be detected.
+        print(f"[Channel1] Unknown sticker ID={sticker_id} (msg={msg.id})")
+        print(f"         → If BUY:  add CANAL1_BUY_STICKER_ID={sticker_id} to .env")
+        print(f"         → If SELL: add CANAL1_SELL_STICKER_ID={sticker_id} to .env")
         journal.event(sig_id, "sticker_unknown",
                       sticker_id=sticker_id,
                       configured_buy=config.CANAL1_BUY_STICKER_ID,
                       configured_sell=config.CANAL1_SELL_STICKER_ID,
                       tg_ts=msg.date.isoformat(timespec="seconds") if msg.date else None)
-        # Notificamos al usuario para que pueda añadir el sticker al .env si
-        # corresponde a una entrada nueva — sin esto las señales se pierden
-        # silenciosamente.
+        # Notify the user so they can add the sticker to .env if it corresponds
+        # to a new entry — otherwise signals are lost silently.
         try:
             asyncio.create_task(notify(
-                f"⚠ Canal 1: sticker desconocido (ID={sticker_id}).\n"
-                f"Si era una entrada BUY/SELL, añade el ID al .env "
-                f"como CANAL1_BUY_STICKER_ID o CANAL1_SELL_STICKER_ID."
+                f"⚠ Channel 1: unknown sticker (ID={sticker_id}).\n"
+                f"If it was a BUY/SELL entry, add the ID to .env "
+                f"as CANAL1_BUY_STICKER_ID or CANAL1_SELL_STICKER_ID."
             ))
         except Exception:
             pass
         return
 
-    # ── FILTRO: RE-ENTER no aplica al sticker (HIGH RISK tampoco) ──
+    # ── FILTER: RE-ENTER doesn't apply to stickers (nor does HIGH RISK) ──
     skip, reason = strategies.should_skip_signal("", direction, "canal1")
     if skip:
-        print(f"\n[Canal1] ❌ SEÑAL IGNORADA ({direction}, msg={msg.id}): {reason}")
+        print(f"\n[Channel1] ❌ SIGNAL IGNORED ({direction}, msg={msg.id}): {reason}")
         return
 
-    # ── POST-SL para Canal 1 ──
+    # ── POST-SL for Channel 1 ──
     max_tp_idx = strategies.max_tp_index_for_signal("canal1")
 
-    print(f"\n[Canal1] Sticker {direction} (msg={msg.id})"
+    print(f"\n[Channel1] Sticker {direction} (msg={msg.id})"
           f"{f' [post-SL: TP cap idx {max_tp_idx}]' if max_tp_idx is not None else ''}")
 
-    # ── JOURNAL: signal_received antes del fill ──
+    # ── JOURNAL: signal_received before the fill ──
     sig_id_pre = f"canal1_{msg.id}"
     signal_received_utc = datetime.utcnow()
-    # tg_to_bot_ms: ver canal2_new arriba para explicación
+    # tg_to_bot_ms: see canal2_new above for the explanation
     tg_to_bot_ms = None
     if msg.date:
         tg_naive = msg.date.replace(tzinfo=None)
         tg_to_bot_ms = int((signal_received_utc - tg_naive).total_seconds() * 1000)
         if tg_to_bot_ms > 10000:
-            print(f"[Canal1] ⚠ tg→bot delay alto: {tg_to_bot_ms}ms "
-                  f"(msg.date={msg.date}). Posible reconexión Telethon.")
+            print(f"[Channel1] ⚠ high tg→bot delay: {tg_to_bot_ms}ms "
+                  f"(msg.date={msg.date}). Possible Telethon reconnection.")
     journal.event(sig_id_pre, "signal_received",
                   channel="canal1", direction=direction,
                   trigger="sticker", sticker_id=sticker_id,
                   tg_ts=msg.date.isoformat(timespec="seconds") if msg.date else None,
                   tg_to_bot_ms=tg_to_bot_ms)
 
-    # Contexto de mercado al entrar — ver comentario en canal2_new.
+    # Market context on entry — see the comment in canal2_new.
     ctx = await _run(compute_market_context, config.MT5_SYMBOL)
     if ctx:
         journal.event(sig_id_pre, "market_context", **ctx)
 
     magic = config.magic_for("canal1")
-    # 1 sola llamada MT5 que devuelve (ticket, fill_price) — ahorra round-trip extra
+    # A single MT5 call returning (ticket, fill_price) — saves an extra round-trip
     result = await _run(executor.open_market_with_fill, direction, config.LOT_SIZE,
                         None, None, f"c1_{msg.id}", magic)
     if not result:
         journal.event(sig_id_pre, "market_fill_failed",
                       reason="executor.open_market returned None")
         journal.anomaly(sig_id_pre, "fill", "critical",
-                        "executor.open_market devolvió None — sticker "
-                        "recibido pero el bot no abrió posición",
+                        "executor.open_market returned None — sticker "
+                        "received but the bot did not open a position",
                         channel="canal1", direction=direction)
         return
     ticket, fill_price = result
@@ -2972,29 +3235,29 @@ async def _handle_canal1_sticker(msg):
         num_entries=config.STRATEGY_C1_NUM_ENTRIES,
         time_stop_min=config.STRATEGY_C1_TIME_STOP_MIN,
     )
-    # Abre posiciones market extra (modo scale_out, o doble market legacy).
+    # Open extra market positions (scale_out mode, or legacy double market).
     await _open_extra_legs(sig, msg.id)
-    print(f"[Canal1] Mercado abierto, esperando texto con TP/SL...")
+    print(f"[Channel1] Market open, waiting for text with TP/SL...")
 
 
 def _should_accept_canal1_text(sig, now=None) -> bool:
-    """Decide si el texto canal1 debe asociarse con el sticker abierto.
+    """Decides whether Channel 1 text should be associated with the open sticker.
 
-    Reglas:
-      - sig None: rechazar (no hay señal abierta).
-      - sig SIN TPs: aceptar SIEMPRE, sin importar el timestamp. Esto cubre:
-          * Canal 1 que tarda más de 5min en mandar el texto.
-          * Tras un restart del bot, signal.timestamp = position.time de MT5
-            (puede ser de hace horas). Sin esta excepción, el texto que
-            llegaba después del restart se rechazaba y la posición quedaba
-            naked sin TPs/SL (visto sesión 2026-05-06 canal1_19439).
-      - sig CON TPs: aplicar cutoff de 5min. El texto adicional para una
-        señal vigente puede actualizar TPs/SL si llegó pronto, pero si llega
-        muy tarde es probablemente texto canal1 antiguo asociado erróneamente
-        con un sticker más reciente (ej. al recoger histórico al arrancar).
+    Rules:
+      - sig None: reject (no open signal).
+      - sig WITHOUT TPs: ALWAYS accept, regardless of the timestamp. This covers:
+          * Channel 1 taking more than 5min to send the text.
+          * After a bot restart, signal.timestamp = MT5 position.time
+            (which may be hours old). Without this exception, text arriving
+            after the restart was rejected and the position was left naked
+            without TPs/SL (seen in the 2026-05-06 session, canal1_19439).
+      - sig WITH TPs: apply the 5min cutoff. Additional text for a live signal
+        may update TPs/SL if it arrives soon, but if it arrives very late it's
+        probably old Channel 1 text wrongly associated with a more recent sticker
+        (e.g. when picking up history at startup).
 
-    Función pura (sin side effects) para que sea testeable sin mockear
-    el listener entero.
+    Pure function (no side effects) so it can be tested without mocking the
+    entire listener.
     """
     if sig is None:
         return False
@@ -3007,21 +3270,21 @@ def _should_accept_canal1_text(sig, now=None) -> bool:
 
 
 async def _open_canal1_from_text(msg, parsed: dict):
-    """Abre market canal1 desde un mensaje de TEXTO (sin sticker previo).
+    """Opens a Channel 1 market order from a TEXT message (with no prior sticker).
 
-    Caso: el sticker no llego al bot (rate-limit Telethon, reconexion,
-    primer mensaje tras restart, etc.) pero el texto si llega. El texto
-    canal1 contiene direction + range + TPs + SL — info suficiente para
-    abrir la posicion sin esperar al sticker.
+    Case: the sticker didn't reach the bot (Telethon rate-limit, reconnection,
+    first message after a restart, etc.) but the text did. The Channel 1 text
+    contains direction + range + TPs + SL — enough info to open the position
+    without waiting for the sticker.
 
-    Casos reales perdidos antes de este fix:
-      - sesion 2026-05-08: canal1_19511, 19515, 19521, 19531
-      - sesion 2026-05-12: canal1_19574
+    Real cases lost before this fix:
+      - 2026-05-08 session: canal1_19511, 19515, 19521, 19531
+      - 2026-05-12 session: canal1_19574
 
-    Devuelve la Signal creada (registrada en state) o None si no se pudo
-    (filtro de strategy, fallo del executor, etc.). El caller continua su
-    flujo normal con sig=None y el texto se rechaza con el log defensivo
-    habitual ("no_open_canal1_signal").
+    Returns the created Signal (registered in state), or None if it couldn't be
+    created (strategy filter, executor failure, etc.). The caller continues its
+    normal flow with sig=None and the text is rejected with the usual defensive
+    log ("no_open_canal1_signal").
     """
     direction = parsed.get("direction")
     if direction not in ("BUY", "SELL"):
@@ -3029,50 +3292,50 @@ async def _open_canal1_from_text(msg, parsed: dict):
 
     sig_id_pre = f"canal1_{msg.id}"
 
-    # ── GUARDA: el texto debe traer NIVELES, no solo una dirección ──────────
-    # Una entrada real trae TPs (o un rango del que derivarlos). Sin niveles
-    # es comentario, no señal — abrir un market aquí deja la posición naked.
-    # Defensa en profundidad tras is_canal1_signal_text (bug canal1_19778,
-    # 2026-05-19: el bot abrió 4 posiciones sobre un "GOLD UPDATE" y nunca
-    # les puso SL → −$129 cerradas a mano).
+    # ── GUARD: the text must carry LEVELS, not just a direction ─────────────
+    # A real entry carries TPs (or a range to derive them from). Without levels
+    # it's a comment, not a signal — opening a market here leaves a naked position.
+    # Defense in depth after is_canal1_signal_text (canal1_19778 bug,
+    # 2026-05-19: the bot opened 4 positions on a "GOLD UPDATE" and never set
+    # their SL → −$129 when closed manually).
     if not parsed.get("tps") and not parsed.get("range"):
-        print(f"[Canal1] ❌ TEXTO-only sin niveles — NO se abre (msg={msg.id})")
+        print(f"[Channel1] ❌ TEXT-only without levels — NOT opening (msg={msg.id})")
         journal.event(sig_id_pre, "signal_skipped",
                       reason="text_only_sin_niveles_no_es_senal",
                       trigger="text_only", direction=direction,
                       parsed_keys=sorted(parsed.keys()))
         return None
 
-    # ── FILTRO: RE-ENTER no aplica al text-only (HIGH RISK tampoco) ──
+    # ── FILTER: RE-ENTER doesn't apply to text-only (nor does HIGH RISK) ──
     skip, reason = strategies.should_skip_signal("", direction, "canal1")
     if skip:
-        print(f"\n[Canal1] ❌ TEXTO IGNORADO ({direction}, msg={msg.id}): {reason}")
+        print(f"\n[Channel1] ❌ TEXT IGNORED ({direction}, msg={msg.id}): {reason}")
         journal.event(sig_id_pre, "signal_skipped",
                       reason=reason, trigger="text_only", direction=direction)
         return None
 
-    # ── POST-SL para Canal 1 ──
+    # ── POST-SL for Channel 1 ──
     max_tp_idx = strategies.max_tp_index_for_signal("canal1")
 
-    print(f"\n[Canal1] Texto-only {direction} (msg={msg.id}, sticker no llego)"
+    print(f"\n[Channel1] Text-only {direction} (msg={msg.id}, sticker didn't arrive)"
           f"{f' [post-SL: TP cap idx {max_tp_idx}]' if max_tp_idx is not None else ''}")
 
-    # ── JOURNAL: signal_received antes del fill ──
+    # ── JOURNAL: signal_received before the fill ──
     signal_received_utc = datetime.utcnow()
     tg_to_bot_ms = None
     if msg.date:
         tg_naive = msg.date.replace(tzinfo=None)
         tg_to_bot_ms = int((signal_received_utc - tg_naive).total_seconds() * 1000)
         if tg_to_bot_ms > 10000:
-            print(f"[Canal1] ⚠ tg→bot delay alto: {tg_to_bot_ms}ms "
-                  f"(msg.date={msg.date}). Posible reconexion Telethon.")
+            print(f"[Channel1] ⚠ high tg→bot delay: {tg_to_bot_ms}ms "
+                  f"(msg.date={msg.date}). Possible Telethon reconnection.")
     journal.event(sig_id_pre, "signal_received",
                   channel="canal1", direction=direction,
                   trigger="text_only",
                   tg_ts=msg.date.isoformat(timespec="seconds") if msg.date else None,
                   tg_to_bot_ms=tg_to_bot_ms)
 
-    # Contexto de mercado al entrar — ver comentario en canal2_new.
+    # Market context on entry — see the comment in canal2_new.
     ctx = await _run(compute_market_context, config.MT5_SYMBOL)
     if ctx:
         journal.event(sig_id_pre, "market_context", **ctx)
@@ -3084,8 +3347,8 @@ async def _open_canal1_from_text(msg, parsed: dict):
         journal.event(sig_id_pre, "market_fill_failed",
                       reason="executor.open_market returned None (text-only path)")
         journal.anomaly(sig_id_pre, "fill", "critical",
-                        "executor.open_market devolvió None en path "
-                        "text-only canal1",
+                        "executor.open_market returned None on the canal1 "
+                        "text-only path",
                         channel="canal1", direction=direction)
         return None
     ticket, fill_price = result
@@ -3126,23 +3389,23 @@ async def _open_canal1_from_text(msg, parsed: dict):
         num_entries=config.STRATEGY_C1_NUM_ENTRIES,
         time_stop_min=config.STRATEGY_C1_TIME_STOP_MIN,
     )
-    # Abre posiciones market extra (modo scale_out, o doble market legacy).
+    # Open extra market positions (scale_out mode, or legacy double market).
     await _open_extra_legs(sig, msg.id)
-    print(f"[Canal1] Mercado abierto desde texto-only (sin sticker), aplicando TPs/SL...")
+    print(f"[Channel1] Market opened from text-only (no sticker), applying TPs/SL...")
 
-    # Notificar al usuario para que sepa que ocurrio esto (puede indicar un
-    # problema con la recepcion de stickers que vale la pena investigar).
+    # Notify the user that this happened (it may indicate a problem with sticker
+    # reception that's worth investigating).
     try:
         asyncio.create_task(notify(
-            f"ℹ️ Canal 1: senal abierta desde TEXTO sin sticker previo\n"
+            f"ℹ️ Channel 1: signal opened from TEXT without a prior sticker\n"
             f"\n"
-            f"Direccion: {direction}\n"
-            f"Ticket MT5: #{ticket}\n"
+            f"Direction: {direction}\n"
+            f"MT5 ticket: #{ticket}\n"
             f"Entry: {fill_price}\n"
             f"\n"
-            f"El sticker no llego al bot (rate-limit, reconexion, etc).\n"
-            f"El texto contenia toda la info asi que se abrio igual.\n"
-            f"Verifica en MT5."
+            f"The sticker didn't reach the bot (rate-limit, reconnection, etc.).\n"
+            f"The text contained all the info so it opened anyway.\n"
+            f"Verify in MT5."
         ))
     except Exception:
         pass
@@ -3154,23 +3417,24 @@ async def _handle_canal1_text(msg, text: str):
     sig = state.latest_open("canal1")
     msg_sig_id = f"canal1_{msg.id}"
 
-    # ── NUEVO: rescate text-only si no hay sticker abierto ────────────────
-    # Casos reales (sesiones 2026-05-08 y 2026-05-12): el sticker no llega
-    # al bot pero el texto si. Antes el bot rechazaba con
-    # "no_open_canal1_signal" y la senal se perdia. Ahora si el texto trae
-    # direction valida, abrimos market desde el propio texto.
+    # ── NEW: text-only rescue when there is no open sticker ───────────────
+    # Real cases (2026-05-08 and 2026-05-12 sessions): the sticker didn't reach
+    # the bot but the text did. Previously the bot rejected with
+    # "no_open_canal1_signal" and the signal was lost. Now, if the text carries
+    # a valid direction, we open a market order from the text itself.
     if sig is None:
         parsed_pre = parse_canal1_text(text)
         if parsed_pre.get("direction") in ("BUY", "SELL"):
             sig = await _open_canal1_from_text(msg, parsed_pre)
-            # Si _open_canal1_from_text fallo (filtro, executor) sig sigue
-            # None y se rechaza mas abajo con el log defensivo habitual.
+            # If _open_canal1_from_text failed (filter, executor), sig remains
+            # None and is rejected below with the usual defensive log.
 
-    # ── Logging defensivo: por que rechazamos el texto (si rechazamos) ────
-    # Sesion 2026-05-07: canal1_19484 y canal1_19498 quedaron NAKED porque
-    # el texto canal1 (msg_id distinto al sticker) no se aplico. Sin este
-    # log no podiamos saber si era el cutoff, latest_open=None, o el filtro
-    # del parser. Ahora dejamos rastro explicito en el journal.
+    # ── Defensive logging: why we rejected the text (if we reject it) ─────
+    # 2026-05-07 session: canal1_19484 and canal1_19498 were left NAKED because
+    # the Channel 1 text (a different msg_id from the sticker) wasn't applied.
+    # Without this log we couldn't tell whether it was the cutoff,
+    # latest_open=None, or the parser filter. Now we leave an explicit trace
+    # in the journal.
     if not _should_accept_canal1_text(sig):
         if sig is None:
             reason = "no_open_canal1_signal"
@@ -3190,30 +3454,30 @@ async def _handle_canal1_text(msg, text: str):
                       reason=reason,
                       text_preview=text[:250].replace("\n", " | "),
                       **extra)
-        print(f"[Canal1] Texto rechazado msg={msg.id}: {reason}")
+        print(f"[Channel1] Text rejected msg={msg.id}: {reason}")
         return
 
-    # ── ALIAS CRÍTICO ──────────────────────────────────────────────────────
-    # En canal 1, todos los mensajes de gestión posteriores (photos con
-    # captions tipo "TP1 HIT, Move SL to BE", "Close all", etc.) son REPLY
-    # a este mensaje de TEXTO (msg.id), NO al sticker original.
+    # ── CRITICAL ALIAS ─────────────────────────────────────────────────────
+    # In Channel 1, all later management messages (photos with captions like
+    # "TP1 HIT, Move SL to BE", "Close all", etc.) are REPLIES to this TEXT
+    # message (msg.id), NOT to the original sticker.
     state.alias(sig, msg.id)
     sig_id = _sig_id(sig)
-    print(f"[Canal1] Alias registrado: msg.id {msg.id} → señal sticker #{sig.message_id}")
+    print(f"[Channel1] Alias registered: msg.id {msg.id} → sticker signal #{sig.message_id}")
 
-    # Loguear que ESTAMOS procesando el texto. Si tras esto NO aparecen
-    # tps_arrived/sl_arrived, el problema esta en parser o en
-    # _update_signal_from_parsed (no en _handle_canal1_text). Critico para
-    # diagnostico futuro de bugs como el de canal1_19498 (2026-05-07).
+    # Log that we ARE processing the text. If tps_arrived/sl_arrived don't appear
+    # after this, the problem is in the parser or in _update_signal_from_parsed
+    # (not in _handle_canal1_text). Critical for future diagnosis of bugs like
+    # the canal1_19498 one (2026-05-07).
     journal.event(sig_id, "canal1_text_processing",
                   source_msg_id=msg.id,
                   text_preview=text[:250].replace("\n", " | "))
 
     parsed = parse_canal1_text(text)
 
-    # Si el parser NO extrajo tps/sl del texto del canal, hay un bug del
-    # parser para este formato concreto. Logueamos antes de aplicar para
-    # tener evidencia exacta del texto y de lo que el parser saco.
+    # If the parser didn't extract tps/sl from the channel text, there's a parser
+    # bug for this particular format. Log before applying so we have exact
+    # evidence of the text and what the parser extracted.
     if "tps" not in parsed or "sl" not in parsed:
         journal.event(sig_id, "canal1_parser_incomplete",
                       parsed_keys=list(parsed.keys()),
@@ -3221,7 +3485,7 @@ async def _handle_canal1_text(msg, text: str):
                       has_sl="sl" in parsed,
                       text_preview=text[:300].replace("\n", " | "))
 
-    # ── Routing Canal 1 ──────────────────────────────────────────────────
+    # ── Channel 1 routing ──────────────────────────────────────────────────
     sig.target_tp_index = (config.STRATEGY_C1_TARGET_TP_INDEX
                            if config.STRATEGY_C1_TARGET_TP_INDEX >= 0 else None)
     sig.entry_mode = config.STRATEGY_C1_ENTRY_MODE if "range" in parsed else "market_only"
@@ -3232,7 +3496,7 @@ async def _handle_canal1_text(msg, text: str):
             minutes=config.STRATEGY_C1_TIME_STOP_MIN
         )
 
-    print(f"[Canal1] Texto señal {sig.message_id}: {list(parsed.keys())} | "
+    print(f"[Channel1] Signal text {sig.message_id}: {list(parsed.keys())} | "
           f"entry_mode={sig.entry_mode} target_tp_idx={sig.target_tp_index} "
           f"time_stop={sig.time_stop_at}")
     _log_strategy_snapshot(
@@ -3244,23 +3508,23 @@ async def _handle_canal1_text(msg, text: str):
     await _update_signal_from_parsed(sig, parsed, tg_ts=_tg_ts)
     logger.log_signal(sig, parsed)
 
-    # ── DEFENSA POST-PROCESAMIENTO ─────────────────────────────────────
-    # Si tras procesar el texto la signal sigue SIN tps NI sl, la posicion
-    # esta NAKED en MT5 sin proteccion. Bug critico — notify URGENT al
-    # usuario para accion manual inmediata. Sesion 2026-05-07: canal1_19484
-    # y canal1_19498 quedaron asi sin que el bot avisara.
+    # ── POST-PROCESSING DEFENSE ──────────────────────────────────────────
+    # If after processing the text the signal still has NO tps and NO sl, the
+    # position is NAKED in MT5 without protection. Critical bug — send an URGENT
+    # notification to the user for immediate manual action. 2026-05-07 session:
+    # canal1_19484 and canal1_19498 were left like that with no bot warning.
     if not sig.tps and not sig.sl:
-        print(f"[Canal1] 🚨 NAKED tras procesar texto — signal {sig_id} "
-              f"sin TPs ni SL, ticket={sig.market_ticket}")
+        print(f"[Channel1] 🚨 NAKED after processing text — signal {sig_id} "
+              f"with no TPs or SL, ticket={sig.market_ticket}")
         journal.event(sig_id, "canal1_text_processed_but_naked",
                       parsed_keys=list(parsed.keys()),
                       ticket=sig.market_ticket,
                       text_preview=text[:250].replace("\n", " | "))
-        # Migrado a anomaly() — _notify_critical dispara la alerta
-        # de Telegram automáticamente (T3 del plan).
+        # Migrated to anomaly() — _notify_critical triggers the Telegram
+        # alert automatically (plan item T3).
         journal.anomaly(sig_id, "naked", "critical",
-                        "texto canal1 procesado pero parser no extrajo "
-                        "TPs/SL — posición abierta sin protección",
+                        "canal1 text processed but parser extracted no "
+                        "TPs/SL — open position without protection",
                         ticket=sig.market_ticket,
                         direction=sig.direction,
                         entry=sig.market_fill_price,
@@ -3268,21 +3532,21 @@ async def _handle_canal1_text(msg, text: str):
                         text_preview=text[:250].replace("\n", " | "))
 
 
-# ─── Helper de simulación: genera bloques de texto listos para copiar ────────
+# ─── Simulation helper: generates ready-to-copy text blocks ─────────────────
 #
-# Trigger: mensaje en TEST_CHANNEL que empieza con "(c1)", "(c2)", "[c1]" o
-# "[c2]" (case-insensitive) y contiene BUY o SELL.
+# Trigger: message in TEST_CHANNEL starting with "(c1)", "(c2)", "[c1]" or
+# "[c2]" (case-insensitive) and containing BUY or SELL.
 #
-# El bot lee el precio actual de XAUUSD vía MT5, genera un rango ±1.5 alrededor
-# del mid, calcula TPs/SL con el patrón calibrado del canal, y responde con
-# bloques de texto listos para copy-paste. NO abre ninguna orden.
+# The bot reads the current XAUUSD price via MT5, builds a ±1.5 range around
+# the mid, calculates TPs/SL with the channel's calibrated pattern, and replies
+# with ready-to-copy-paste text blocks. It does NOT open any order.
 
 import re as _re_helper
 
-# Acepta "(c1) buy", "[c1] buy" y también "c1 buy" sin paréntesis.
-# Antes solo aceptaba con paréntesis/corchetes — los logs mostraban "c2 buy"
-# como ignorado pese a ser un trigger válido para el helper de simulación.
-# NOTA: NO captura "/c1 buy" (esa es la rama del prefijo /c1 más abajo).
+# Accepts "(c1) buy", "[c1] buy" and also "c1 buy" without brackets.
+# Previously it only accepted brackets — logs showed "c2 buy" as ignored even
+# though it was a valid trigger for the simulation helper.
+# NOTE: does NOT capture "/c1 buy" (that's the /c1 prefix branch below).
 _SIM_PREFIX = _re_helper.compile(
     r"^\s*[\(\[]?\s*c([12])\s*[\)\]]?\s+",
     _re_helper.IGNORECASE,
@@ -3290,17 +3554,17 @@ _SIM_PREFIX = _re_helper.compile(
 
 
 async def _maybe_handle_sim_helper(event, text: str) -> bool:
-    """Si el mensaje es un trigger de simulación, responde con datos y devuelve True.
-    Si no, devuelve False para que siga el routing normal del canal de pruebas.
+    """If the message is a simulation trigger, reply with data and return True.
+    Otherwise return False so normal test-channel routing continues.
 
-    Modificadores opcionales tras BUY/SELL para testear los 3 casos del layered:
-      • (sin nada)      → caso A (in-range): rango centrado en precio actual.
-      • adverse / adv / a → caso C: rango DESPLAZADO para que el market quede
-                            fuera del rango en sentido adverso. Permite probar
-                            la rama `rescue_market` cuando el precio se mueve.
-      • favor / fav / f   → caso B: rango DESPLAZADO para que el market quede
-                            fuera del rango pero en profit (DCAs como
-                            promediado de retroceso).
+    Optional modifiers after BUY/SELL to test the 3 layered cases:
+      • (none)            → case A (in-range): range centered on current price.
+      • adverse / adv / a → case C: SHIFTED range so the market order ends up
+                            outside the range in the adverse direction. Lets us
+                            test the `rescue_market` branch when price moves.
+      • favor / fav / f   → case B: SHIFTED range so the market order ends up
+                            outside the range but in profit (DCAs as pullback
+                            averaging).
     """
     m = _SIM_PREFIX.match(text)
     if not m:
@@ -3308,19 +3572,19 @@ async def _maybe_handle_sim_helper(event, text: str) -> bool:
     canal_num = m.group(1)
     body = text[m.end():].strip().upper()
 
-    # Detectar dirección
+    # Detect direction
     if "BUY" in body:
         direction = "BUY"
     elif "SELL" in body:
         direction = "SELL"
     else:
         await event.respond(
-            "Helper sim: indica BUY o SELL. Ej: `(c2) buy`, "
+            "Sim helper: specify BUY or SELL. E.g. `(c2) buy`, "
             "`(c2) buy adverse`, `(c1) sell favor`."
         )
         return True
 
-    # Detectar escenario layered (palabra suelta, no parte de otra)
+    # Detect the layered scenario (standalone word, not part of another)
     tokens = set(_re_helper.findall(r"\b[A-Z]+\b", body))
     if tokens & {"ADVERSE", "ADV", "A"}:
         scenario = "adverse"
@@ -3332,44 +3596,44 @@ async def _maybe_handle_sim_helper(event, text: str) -> bool:
     return await _send_sim_data(event, canal_num, direction, scenario)
 
 
-# Offsets REALISTAS de Canal 2 calibrados sobre 490 señales (2026):
-#   Ancho rango = 4 pts (mediana, p25-p75 todos en 4)
-#   TPs (median desde entry): +3, +5, +7, +9, +14 (TP5 está en 99.8% de señales)
-#   SL = extremo opuesto ±4 (mediana=4, p75=5)
+# REALISTIC Channel 2 offsets calibrated on 490 signals (2026):
+#   Range width = 4 pts (median, p25-p75 all at 4)
+#   TPs (median from entry): +3, +5, +7, +9, +14 (TP5 appears in 99.8% of signals)
+#   SL = opposite extreme ±4 (median=4, p75=5)
 #
-# Estos valores difieren del _TP_OFFSETS=(2,4,6,8) del parser, que es
-# CONSERVADOR adrede para usar como fallback en producción. Aquí queremos
-# imitar lo que el canal típicamente publica.
-_SIM_RANGE_HALF = 2.0                  # mid ±2 → ancho 4
+# These differ from the parser's _TP_OFFSETS=(2,4,6,8), which is deliberately
+# CONSERVATIVE for use as a production fallback. Here we want
+# mimic what the channel typically publishes.
+_SIM_RANGE_HALF = 2.0                  # mid ±2 → width 4
 _SIM_TP_OFFSETS = (3, 5, 7, 9, 14)
 _SIM_SL_OFFSET  = 4
-# Distancia de desplazamiento del rango para forzar B/C (ancho rango = 4,
-# desplazamos +4 → el extremo cercano queda a 2$ del precio actual, fuera
-# de la tolerancia de ±1$ de _handle_range_arrival_safety).
+# Range shift distance used to force cases B/C (range width = 4;
+# shifting +4 leaves the near edge $2 away from the current price, outside
+# the ±$1 tolerance of _handle_range_arrival_safety).
 _SIM_SCENARIO_SHIFT = 4.0
 
 
 def _sim_range_for_scenario(direction: str, mid: float, scenario: str
                             ) -> tuple[float, float]:
-    """Devuelve (range_low, range_high) desplazado según el escenario.
+    """Returns (range_low, range_high) shifted according to the scenario.
 
-    Para que el clasificador A/B/C salga como queremos al llegar el rango:
-      • inrange → rango centrado en mid → entry IN range  → caso A.
-      • favor   → rango desplazado de modo que mid quede del lado FAVORABLE
-                  del rango (BUY: rango ABAJO, mid ARRIBA → entry > hi → favor).
-      • adverse → rango desplazado de modo que mid quede del lado ADVERSO
-                  (BUY: rango ARRIBA, mid ABAJO → entry < lo → adverse).
+    So the A/B/C classifier comes out as intended when the range arrives:
+      • inrange → range centered on mid → entry IN range  → case A.
+      • favor   → range shifted so mid ends up on the FAVORABLE side of
+                  the range (BUY: range BELOW, mid ABOVE → entry > hi → favor).
+      • adverse → range shifted so mid ends up on the ADVERSE side
+                  (BUY: range ABOVE, mid BELOW → entry < lo → adverse).
     """
     half = _SIM_RANGE_HALF
     shift = _SIM_SCENARIO_SHIFT
 
     if direction == "BUY":
-        # favor: rango por debajo del precio (mid > range_high)
-        # adverse: rango por encima del precio (mid < range_low)
+        # favor: range below the price (mid > range_high)
+        # adverse: range above the price (mid < range_low)
         center_offset = {"inrange": 0.0, "favor": -shift, "adverse": +shift}[scenario]
     else:  # SELL
-        # favor: rango por encima del precio (mid < range_low)
-        # adverse: rango por debajo del precio (mid > range_high)
+        # favor: range above the price (mid < range_low)
+        # adverse: range below the price (mid > range_high)
         center_offset = {"inrange": 0.0, "favor": +shift, "adverse": -shift}[scenario]
 
     center = mid + center_offset
@@ -3378,11 +3642,11 @@ def _sim_range_for_scenario(direction: str, mid: float, scenario: str
 
 async def _send_sim_data(event, canal_num: str, direction: str,
                          scenario: str = "inrange") -> bool:
-    # Precio actual de MT5 (modo lectura, sin orden)
+    # Current price from MT5 (read-only, no order)
     try:
         tick = await _run(executor.current_tick)
     except Exception as e:
-        await event.respond(f"Helper sim: no pude leer precio de MT5: {e}")
+        await event.respond(f"Sim helper: could not read price from MT5: {e}")
         return True
 
     mid = tick["mid"]
@@ -3392,25 +3656,25 @@ async def _send_sim_data(event, canal_num: str, direction: str,
         entry = range_high
         tps = [round(entry + off, 2) for off in _SIM_TP_OFFSETS]
         sl  = round(range_low - _SIM_SL_OFFSET, 2)
-        # En el canal real el rango BUY se escribe alto-bajo (ej: "4703-4698")
+        # In the real channel the BUY range is written high-low (e.g. "4703-4698")
         range_str = f"{range_high:.2f}-{range_low:.2f}"
     else:  # SELL
         entry = range_low
         tps = [round(entry - off, 2) for off in _SIM_TP_OFFSETS]
         sl  = round(range_high + _SIM_SL_OFFSET, 2)
-        # En el canal real el rango SELL se escribe bajo-alto (ej: "4720-4725")
+        # In the real channel the SELL range is written low-high (e.g. "4720-4725")
         range_str = f"{range_low:.2f}-{range_high:.2f}"
 
     tps_block = "\n".join(f"TP{i+1} {tp:.2f}" for i, tp in enumerate(tps))
 
-    # Etiqueta informativa del escenario layered que se va a testear
+    # Informative label for the layered scenario being tested
     scenario_label = {
-        "inrange": "🅰️ Caso A (in-range) — flujo normal, market dentro del rango",
-        "favor":   "🅱️ Caso B (favor) — market FUERA del rango pero a favor; "
-                   "DCAs quedan al lado adverso por si retrocede el precio",
-        "adverse": "🆘 Caso C (adverse) — market FUERA del rango contra; "
-                   "se intentará `rescue_market` SI el precio sigue moviéndose "
-                   "adverso entre el entry y la edición del rango",
+        "inrange": "🅰️ Case A (in-range) — normal flow, market inside the range",
+        "favor":   "🅱️ Case B (favor) — market OUTSIDE the range but in our favor; "
+                   "DCAs stay on the adverse side in case price pulls back",
+        "adverse": "🆘 Case C (adverse) — market OUTSIDE the range against us; "
+                   "it will try `rescue_market` IF price keeps moving "
+                   "adversely between the entry and the range edit",
     }[scenario]
 
     if canal_num == "1":
@@ -3420,81 +3684,81 @@ async def _send_sim_data(event, canal_num: str, direction: str,
             f"SL {sl:.2f}"
         )
         reply = (
-            f"**SIM Canal 1** | bid={tick['bid']:.2f} ask={tick['ask']:.2f} | "
-            f"escenario={scenario}\n\n"
+            f"**SIM Channel 1** | bid={tick['bid']:.2f} ask={tick['ask']:.2f} | "
+            f"scenario={scenario}\n\n"
             f"{scenario_label}\n\n"
-            f"Necesitas el sticker {direction} del canal real para disparar el "
-            f"market. Alternativa con prefijo `/c1`:\n\n"
+            f"You need the {direction} sticker from the real channel to trigger the "
+            f"market. Alternative with the `/c1` prefix:\n\n"
             f"```\n/c1 {block_c1}\n```\n\n"
-            f"O el bloque limpio para pegar tras el sticker real:\n\n"
+            f"Or the clean block to paste after the real sticker:\n\n"
             f"```\n{block_c1}\n```"
         )
-    else:  # Canal 2 — flujo real: NEW → EDIT (rango) → REPLY (TP1+SL)
+    else:  # Channel 2 — real flow: NEW → EDIT (range) → REPLY (TP1+SL)
         block_entry = f"XAU USD {direction} NOW"
         block_edit = f"{block_entry}\n\n{range_str}"
         block_reply = f"TP1 {tps[0]:.2f}\n\nSL {sl:.2f}"
-        # Bloque informativo con todos los TPs (TP2-TP5 los suele añadir el
-        # canal después en edits/replies adicionales — útil para tu referencia)
+        # Informational block with all TPs (TP2-TP5 are usually added later by
+        # the channel in additional edits/replies — useful for your reference)
         all_tps_info = " | ".join(f"TP{i+1}={tp:.2f}" for i, tp in enumerate(tps))
         reply = (
-            f"**SIM Canal 2** | bid={tick['bid']:.2f} ask={tick['ask']:.2f} | "
-            f"escenario={scenario}\n\n"
+            f"**SIM Channel 2** | bid={tick['bid']:.2f} ask={tick['ask']:.2f} | "
+            f"scenario={scenario}\n\n"
             f"{scenario_label}\n\n"
-            f"**Paso 1** — manda este mensaje (dispara market):\n\n"
+            f"**Step 1** — send this message (triggers the market order):\n\n"
             f"```\n{block_entry}\n```\n\n"
-            f"**Paso 2** — EDITA ese mismo mensaje añadiendo el rango:\n\n"
+            f"**Step 2** — EDIT that same message, adding the range:\n\n"
             f"```\n{block_edit}\n```\n\n"
-            f"**Paso 3** — RESPONDE (reply) a ese mensaje con TP1 y SL "
-            f"(formato real del canal para protección):\n\n"
+            f"**Step 3** — REPLY to that message with TP1 and SL "
+            f"(real channel format for protection):\n\n"
             f"```\n{block_reply}\n```\n\n"
-            f"_Referencia (todos los TPs por si quieres añadirlos en edits "
-            f"o replies adicionales):_ {all_tps_info}"
+            f"_Reference (all TPs in case you want to add them in edits "
+            f"or additional replies):_ {all_tps_info}"
         )
 
     await event.respond(reply)
     return True
 
 
-# ─── Poller activo — bypass del updateChannelTooLong de Telethon ─────────────
+# ─── Active poller — bypass Telethon's updateChannelTooLong ──────────────────
 #
-# Diagnóstico (2026-05-05): Canal 2 sufre batching de exactamente 60s en la
-# entrega de sus updates porque Telegram envía updateChannelTooLong cuando el
-# cliente tiene pendientes >N events del canal. Telethon entonces llama a
-# channels.getChannelDifference y, entre llamadas, duerme 60s. Resultado:
-#   • Canal 2 new messages: p50=12s, p90=43s, max=58s de delay
-#   • Canal 2 edits (rango/TPs/SL): p50=63s, p90=133s, max=605s (10 min!)
-#   • Canal 1 new messages: p50=1.3s, p90=1.7s — sin problema
+# Diagnosis (2026-05-05): Channel 2 suffers exactly 60s batching in update
+# delivery because Telegram sends updateChannelTooLong when the client has
+# >N pending channel events. Telethon then calls channels.getChannelDifference
+# and sleeps 60s between calls. Result:
+#   • Channel 2 new messages: p50=12s, p90=43s, max=58s delay
+#   • Channel 2 edits (range/TPs/SL): p50=63s, p90=133s, max=605s (10 min!)
+#   • Channel 1 new messages: p50=1.3s, p90=1.7s — no problem
 #
-# Solución: poller activo que llama a client.get_messages() cada 1 segundo
-# para ambos canales. Detecta mensajes nuevos y edits directamente, sin
-# pasar por el mecanismo de eventos de Telethon. Latencia resultante: ~1s.
+# Solution: an active poller that calls client.get_messages() every second for
+# both channels. It detects new messages and edits directly, without going
+# through Telethon's event mechanism. Resulting latency: ~1s.
 #
-# Los event handlers de Telethon SIGUEN activos como fallback. La
-# deduplicación (_new_msg_already_seen + _edit_already_seen) garantiza que
-# quien llega primero (poller, casi siempre) procesa el mensaje, y el que
-# llega tarde es un no-op silencioso.
+# Telethon event handlers REMAIN active as fallback. Deduplication
+# (_new_msg_already_seen + _edit_already_seen) guarantees whoever arrives first
+# (the poller, almost always) processes the message, and the late one is a
+# silent no-op.
 
-_POLL_INTERVAL_S = 0.5   # segundos de sleep entre ciclos de poll
-_POLL_MSG_LIMIT  = 10    # últimos N mensajes a revisar por canal en cada ciclo
+_POLL_INTERVAL_S = 0.5   # seconds to sleep between poll cycles
+_POLL_MSG_LIMIT  = 10    # last N messages to check per channel each cycle
 
-# Estado del poller: (channel, msg_id) → edit_date de la última versión vista.
-# "UNSEEN" indica que el mensaje aún no fue registrado en el primer scan.
-# Usamos un sentinel en lugar de None para distinguir "aún no visto" vs
-# "visto y sin editar" (edit_date=None es válido en mensajes sin editar).
+# Poller state: (channel, msg_id) → edit_date of the last version seen.
+# "UNSEEN" means the message hasn't been registered in the first scan yet.
+# We use a sentinel instead of None to distinguish "not seen yet" from
+# "seen and unedited" (edit_date=None is valid for unedited messages).
 _POLLER_UNSEEN = object()
 _poller_msg_state: dict[tuple, object] = {}  # (channel, msg_id) → edit_date
 
 
 async def _poll_channel(channel_id: int, channel_name: str):
-    """Obtiene los últimos mensajes del canal y despacha nuevos y edits.
+    """Fetches the latest channel messages and dispatches new ones and edits.
 
-    Solo despacha lo que sea genuinamente nuevo desde el último poll:
-      • msg no en _poller_msg_state  → dispatch new
-      • msg en _poller_msg_state con edit_date distinto → dispatch edit
-      • msg visto y sin cambio → no-op
+    Only dispatches what is genuinely new since the last poll:
+      • msg not in _poller_msg_state  → dispatch new
+      • msg in _poller_msg_state with a different edit_date → dispatch edit
+      • msg seen and unchanged → no-op
 
-    La dedup global (_new_msg_already_seen, _edit_already_seen) garantiza
-    que si Telethon también dispara el mismo evento, se descarta sin trabajo.
+    Global dedup (_new_msg_already_seen, _edit_already_seen) guarantees that
+    if Telethon also fires the same event, it's discarded without work.
     """
     try:
         msgs = await client.get_messages(channel_id, limit=_POLL_MSG_LIMIT)
@@ -3502,94 +3766,96 @@ async def _poll_channel(channel_id: int, channel_name: str):
         print(f"[Poller] Error get_messages {channel_name}: {e}")
         return
 
-    for msg in reversed(msgs):  # oldest-first = orden cronológico natural
+    for msg in reversed(msgs):  # oldest-first = natural chronological order
         key = (channel_name, msg.id)
         edit_date = msg.edit_date
         prev = _poller_msg_state.get(key, _POLLER_UNSEEN)
 
         if prev is _POLLER_UNSEEN:
-            # Primera vez que vemos este mensaje desde el poller.
+            # First time we've seen this message from the poller.
             _poller_msg_state[key] = edit_date
-            # CRITICAL FIX (sesion 2026-05-08): NO pre-marcar via
-            # _new_msg_already_seen aqui. Bug raiz: pre-marcar provocaba
-            # que el handler _process_canal1_new (que tiene su propio
-            # check de dedup) viera el msg ya marcado y retornara sin
-            # procesar -> el sticker se descartaba. Visto en canal1_19510,
-            # 19514, 19520, 19530 (sesion 2026-05-08): handler_entry se
-            # loguea pero signal_received nunca se emite.
+            # CRITICAL FIX (2026-05-08 session): do NOT pre-mark via
+            # _new_msg_already_seen here. Root-cause bug: pre-marking made
+            # the _process_canal1_new handler (which has its own dedup check)
+            # see the message already marked and return without processing it
+            # -> the sticker was discarded. Seen in canal1_19510,
+            # 19514, 19520, 19530 (2026-05-08 session): handler_entry was
+            # logged but signal_received was never emitted.
             #
-            # Ahora siempre llamamos al handler. La dedup vs el event
-            # handler de Telethon ocurre DENTRO de _process_canalN_new
-            # (que es el unico que llama _new_msg_already_seen). Eso
-            # garantiza single-processing sin race con el poller.
+            # Now we always call the handler. Dedup against the Telethon event
+            # handler happens INSIDE _process_canalN_new (the only place that
+            # calls _new_msg_already_seen). That guarantees single-processing
+            # without a race against the poller.
             _msg_diag(msg, channel_name, "poll_new")
             if channel_name == "canal2":
-                await _process_canal2_new(msg, label="Canal2_poll")
+                await _process_canal2_new(msg, label="Channel2_poll")
             else:
                 await _process_canal1_new(msg)
 
         elif edit_date != prev:
-            # Mensaje editado desde el último poll
+            # Message edited since the last poll
             _poller_msg_state[key] = edit_date
             if channel_name == "canal2":
                 _msg_diag(msg, channel_name, "poll_edit")
-                await _process_canal2_edit(msg, label="Canal2_poll")
-            # Canal 1 no usa edits para señales → no hace falta dispatch
+                await _process_canal2_edit(msg, label="Channel2_poll")
+            # Channel 1 doesn't use edits for signals → no dispatch needed
 
 
 async def poll_loop():
-    """Bucle de polling activo para Canal 1 y Canal 2.
+    """Active polling loop for Channel 1 and Channel 2.
 
-    Corre en paralelo con los event handlers de Telethon (no los reemplaza).
-    Resuelve el delay estructural de Canal 2 causado por updateChannelTooLong.
+    Runs alongside the Telethon event handlers (doesn't replace them).
+    Fixes Channel 2's structural delay caused by updateChannelTooLong.
 
-    Fase 1 — scan inicial (sin procesar):
-        Lee los mensajes recientes de ambos canales y los marca como "ya
-        vistos" sin despacharlos. Esto evita que el bot re-procese señales
-        activas o históricas cuando arranca o reinicia. También marca los
-        edits como vistos para no re-aplicar SL/TPs de señales previas.
+    Phase 1 — initial scan (no processing):
+        Reads recent messages from both channels and marks them as "already
+        seen" without dispatching them. This prevents the bot from re-processing
+        active or historical signals on startup/restart. Edits are also marked
+        as seen so previous signals' SL/TPs aren't re-applied.
 
-    Fase 2 — polling activo:
-        Cada POLL_INTERVAL_S segundos revisa ambos canales. Solo procesa
-        lo que es nuevo desde la fase 1.
+    Phase 2 — active polling:
+        Checks both channels every POLL_INTERVAL_S seconds. Only processes
+        what is new since phase 1.
     """
-    # Breve espera para que Telethon complete el handshake de sesión
+    # Brief wait so Telethon can finish the session handshake
     await asyncio.sleep(4)
 
     watched = [
         (config.CANAL_2_ID, "canal2"),
         (config.CANAL_1_ID, "canal1"),
     ]
+    # CANAL_2_ID=0 disables the second channel in AI mode.
+    watched = [(cid, name) for cid, name in watched if cid]
 
-    # ── Fase 1: scan inicial ────────────────────────────────────────────────
-    print("[Poller] Scan inicial — marcando mensajes recientes como vistos...")
+    # ── Phase 1: initial scan ───────────────────────────────────────────────
+    print("[Poller] Initial scan — marking recent messages as seen...")
     for channel_id, channel_name in watched:
         try:
             msgs = await client.get_messages(channel_id, limit=_POLL_MSG_LIMIT)
             for msg in msgs:
                 key = (channel_name, msg.id)
                 _poller_msg_state[key] = msg.edit_date
-                # Marcar como "visto" en los sets globales de dedup
+                # Mark as "seen" in the global dedup sets
                 _new_msg_already_seen(channel_name, msg.id)
                 if msg.edit_date:
                     _edit_already_seen(channel_name, msg)
-            print(f"[Poller] {channel_name}: {len(msgs)} mensajes marcados "
-                  f"(sin procesar — señales previas)")
+            print(f"[Poller] {channel_name}: {len(msgs)} messages marked "
+                  f"(not processed — previous signals)")
         except Exception as e:
-            print(f"[Poller] Error scan inicial {channel_name}: {e}")
+            print(f"[Poller] Error in initial scan {channel_name}: {e}")
 
-    print(f"[Poller] Activo. Polling cada {_POLL_INTERVAL_S}s | "
-          f"canales: {[c for _, c in watched]} | limit={_POLL_MSG_LIMIT}")
+    print(f"[Poller] Active. Polling every {_POLL_INTERVAL_S}s | "
+          f"channels: {[c for _, c in watched]} | limit={_POLL_MSG_LIMIT}")
     journal.event("bot", "poller_started",
                   interval_s=_POLL_INTERVAL_S,
                   msg_limit=_POLL_MSG_LIMIT,
                   channels=[c for _, c in watched])
 
-    # ── Fase 2: polling activo ──────────────────────────────────────────────
-    # Los dos canales se pollan EN PARALELO con asyncio.gather. Esto elimina
-    # la espera acumulada de las llamadas API secuenciales (~150ms × N canales)
-    # y reduce el ciclo efectivo a sleep + max(RTT_canal1, RTT_canal2) en vez
-    # de sleep + RTT_canal1 + RTT_canal2. Con 0.5s sleep: ciclo ~0.65s, 185 calls/min.
+    # ── Phase 2: active polling ─────────────────────────────────────────────
+    # Both channels are polled IN PARALLEL with asyncio.gather. This removes
+    # the accumulated wait of sequential API calls (~150ms × N channels) and
+    # reduces the effective cycle to sleep + max(RTT_canal1, RTT_canal2) instead
+    # of sleep + RTT_canal1 + RTT_canal2. With 0.5s sleep: cycle ~0.65s, 185 calls/min.
     _poll_count = 0
     while True:
         await asyncio.sleep(_POLL_INTERVAL_S)
@@ -3598,63 +3864,63 @@ async def poll_loop():
             for channel_id, channel_name in watched
         ])
 
-        # Limpieza periódica del estado interno (cada 7200 polls ≈ 1 hora)
-        # para evitar crecimiento ilimitado de _poller_msg_state.
+        # Periodic cleanup of internal state (every 7200 polls ≈ 1 hour)
+        # to prevent _poller_msg_state from growing without bound.
         _poll_count += 1
         if _poll_count % 7200 == 0:
             if len(_poller_msg_state) > 1000:
-                # Descartar las 500 entradas más antiguas (dict es ordered en 3.7+)
+                # Discard the 500 oldest entries (dict is ordered in 3.7+)
                 keys = list(_poller_msg_state.keys())
                 for k in keys[:500]:
                     del _poller_msg_state[k]
-                print(f"[Poller] Limpieza estado: {len(keys)} → {len(_poller_msg_state)}")
+                print(f"[Poller] State cleanup: {len(keys)} → {len(_poller_msg_state)}")
 
 
-# ─── Canal de pruebas ─────────────────────────────────────────────────────────
+# ─── Test channel ─────────────────────────────────────────────────────────────
 #
-# Uso: crea un canal/grupo privado en Telegram y ponle su ID en TEST_CHANNEL_ID
-# del .env. El bot enrutará los mensajes según el contenido:
+# Usage: create a private Telegram channel/group and put its ID in TEST_CHANNEL_ID
+# in .env. The bot routes messages by content:
 #
-#   • Sticker BUY/SELL de Canal 1          → flujo Canal 1 (sticker)
-#   • Texto que empieza con "/c1 ..."      → flujo Canal 1 (texto post-sticker)
-#   • Texto de entrada Canal 2              → flujo Canal 2 (nueva señal)
-#   • Edición de mensaje Canal 2            → flujo Canal 2 (añadir TPs/SL)
-#   • Reply a señal                         → acción de gestión (BE, close, etc.)
+#   • Channel 1 BUY/SELL sticker           → Channel 1 flow (sticker)
+#   • Text starting with "/c1 ..."         → Channel 1 flow (post-sticker text)
+#   • Channel 2 entry text                 → Channel 2 flow (new signal)
+#   • Channel 2 message edit               → Channel 2 flow (add TPs/SL)
+#   • Reply to a signal                    → management action (BE, close, etc.)
 #
-# Esto permite simular cualquier escenario mandando mensajes tú mismo.
+# This lets you simulate any scenario by sending messages yourself.
 
 if config.TEST_CHANNEL_ID:
-    print(f"[Test] Canal de pruebas activo: {config.TEST_CHANNEL_ID}")
+    print(f"[Test] Test channel active: {config.TEST_CHANNEL_ID}")
 
     @client.on(events.NewMessage(chats=[config.TEST_CHANNEL_ID]))
     async def test_channel_new(event):
-        # ContextVar: marca toda esta cadena async como TEST. Cualquier
-        # journal.event/begin_trade/finalize_trade que dispare por debajo
-        # ruteará a trade_events_TEST.jsonl / trade_journal_TEST.csv en
-        # vez de los ficheros de producción. asyncio.create_task copia el
-        # contexto, así que dca_monitor heredará el flag automáticamente.
+        # ContextVar: marks this whole async chain as TEST. Any
+        # journal.event/begin_trade/finalize_trade triggered below will route to
+        # trade_events_TEST.jsonl / trade_journal_TEST.csv instead of the
+        # production files. asyncio.create_task copies the context, so
+        # dca_monitor inherits the flag automatically.
         token = journal._test_context.set(True)
         try:
             msg  = event.message
             text = msg.text or ""
 
-            # 0) Helper de SIMULACIÓN: "(c1) buy" o "(c2) sell" →
-            #    el bot lee precio actual de XAUUSD y responde con un bloque
-            #    formateado listo para copiar y pegar como señal real. NO ejecuta.
+            # 0) SIMULATION helper: "(c1) buy" or "(c2) sell" →
+            #    the bot reads the current XAUUSD price and replies with a
+            #    formatted block ready to copy-paste as a real signal. Executes nothing.
             if await _maybe_handle_sim_helper(event, text):
                 return
 
-            # 1) Sticker → Canal 1
+            # 1) Sticker → Channel 1
             if msg.sticker:
                 await _handle_canal1_sticker(msg)
                 return
 
-            # 2) Reply → niveles (TP/SL formato Canal 2) y/o acción de gestión.
-            # Replicamos el flujo del Canal 2 real (_process_canal2_new): primero
-            # parse niveles y aplica si vienen, luego classify para acciones.
-            # Sin esto, un reply "TP1 4750\nSL 4720" en el canal de pruebas solo
-            # disparaba MOVE_SL_TO_PRICE y los TPs nunca se actualizaban — los
-            # tickets se quedaban con los TPs provisionales del predictor.
+            # 2) Reply → levels (Channel 2-format TP/SL) and/or management action.
+            # We replicate the real Channel 2 flow (_process_canal2_new): first
+            # parse levels and apply them if present, then classify for actions.
+            # Without this, a "TP1 4750\nSL 4720" reply in the test channel only
+            # triggered MOVE_SL_TO_PRICE and the TPs were never updated — the
+            # tickets kept the predictor's provisional TPs.
             if msg.reply_to and msg.reply_to.reply_to_msg_id:
                 reply_id = msg.reply_to.reply_to_msg_id
                 sig = state.get("canal1", reply_id) or state.get("canal2", reply_id)
@@ -3662,40 +3928,39 @@ if config.TEST_CHANNEL_ID:
                     parsed_in_reply = parse_canal2(text)
                     _tg_ts = msg.date.isoformat(timespec="seconds") if msg.date else None
                     if parsed_in_reply.get("tps") or parsed_in_reply.get("sl"):
-                        print(f"[Test] Reply con niveles reales: "
+                        print(f"[Test] Reply with real levels: "
                               f"{[k for k in ('tps','sl') if k in parsed_in_reply]}")
                         await _update_signal_from_parsed(sig, parsed_in_reply, tg_ts=_tg_ts)
                     cl = await classify_async(text, signal=sig)
                     await _execute_action(sig, cl, raw_text=text, tg_ts=_tg_ts)
                 return
 
-            # 3) Prefijo /c1 → texto Canal 1 (después de un sticker simulado)
+            # 3) /c1 prefix → Channel 1 text (after a simulated sticker)
             if text.lower().startswith("/c1 "):
                 body = text[4:]
-                # fingimos que es mensaje de texto Canal 1
+                # pretend it's a Channel 1 text message
                 msg.text = body
                 await _handle_canal1_text(msg, body)
                 return
 
-            # 4) Texto de entrada Canal 2
+            # 4) Channel 2 entry text
             if is_canal2_entry(text):
-                await _process_canal2_new(msg, label="Test→Canal2")
+                await _process_canal2_new(msg, label="Test→Channel2")
                 return
 
-            print(f"[Test] Mensaje ignorado (no coincide con formato): {text[:60]}")
+            print(f"[Test] Message ignored (doesn't match any format): {text[:60]}")
         finally:
             journal._test_context.reset(token)
 
     @client.on(events.MessageEdited(chats=[config.TEST_CHANNEL_ID]))
     async def test_channel_edit(event):
-        # Mismo wrap que test_channel_new — el edit también tiene que rutear
-        # journal a los ficheros TEST. Además, journal.is_test_signal() ya
-        # tendría True para esta señal porque begin_trade se disparó bajo
-        # contextvar=True; la contextvar adicional es por si el edit dispara
-        # eventos de una señal que aún no se hubiera marcado (defensa en
-        # profundidad).
+        # Same wrapper as test_channel_new — edits must also route journal
+        # entries to the TEST files. Also, journal.is_test_signal() would already
+        # be True for this signal because begin_trade fired under contextvar=True;
+        # the extra contextvar covers edits that fire events for a signal not yet
+        # marked (defense in depth).
         token = journal._test_context.set(True)
         try:
-            await _process_canal2_edit(event.message, label="Test→Canal2")
+            await _process_canal2_edit(event.message, label="Test→Channel2")
         finally:
             journal._test_context.reset(token)

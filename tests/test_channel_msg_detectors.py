@@ -1,22 +1,23 @@
 """
-test_channel_msg_detectors.py — Helpers PUROS de los detectores Batch B.
+test_channel_msg_detectors.py — PURE helpers from the Batch B detectors.
 
-Batch B cubre tres fallos silenciosos relacionados con mensajes del canal:
+Batch B covers three silent failures related to channel messages:
 
-  B1. MessageDeleted: el canal borra un mensaje que ya procesamos.
-      Si era una señal con posición abierta → riesgo alto (el proveedor
-      retracta el trade pero nosotros lo tenemos vivo). Si era gestión ya
-      aplicada o señal cerrada → solo informativo.
+  B1. MessageDeleted: the channel deletes a message we already processed.
+      If it was a signal with an open position → high risk (the provider
+      retracts the trade but we still have it live). If it was already-applied
+      management or a closed signal → informational only.
 
-  B2. canal1 MessageEdited: canal 1 NO tenía handler de edits. Si tras el
-      texto inicial el proveedor edita TPs/SL, lo perdíamos y la posición
-      seguía con los niveles viejos. Comparar parsed-nuevo vs Signal vivo
-      y emitir anomaly si algo material cambió.
+  B2. Channel 1 MessageEdited: Channel 1 had NO edit handler. If the provider
+      edited the text message to correct TPs/SL after the initial text, we'd
+      miss it and the position kept the old levels. Compare the newly parsed
+      values with the live Signal and emit an anomaly if anything material
+      changed.
 
-  B3. parser silent-failure: tras tightening de is_canal1_signal_text para
-      cerrar el bug canal1_19778, queremos visibilidad de la diferencia
-      entre el filtro LOOSE (anterior) y el STRICT (actual) — si un día
-      la versión strict rechaza una señal real, lo veremos en logs.
+  B3. parser silent-failure: after tightening is_canal1_signal_text to close
+      the canal1_19778 bug, we want visibility into the difference between
+      the LOOSE (previous) and STRICT (current) filters — if the strict version
+      ever rejects a real signal, we'll see it in the logs.
 """
 import pytest
 from datetime import datetime, timedelta
@@ -32,11 +33,11 @@ from state import Signal, StateManager
 # ────────────────────────── B1 — MessageDeleted ──────────────────────────
 
 class TestClassifyDeletedMsgImpact:
-    """Clasifica el impacto de un mensaje borrado:
-       - signal_open: era una señal con posición ABIERTA. Crítico.
-       - signal_closed: era una señal ya cerrada. Informativo.
-       - management: era un alias de canal1 (mensaje de texto/gestión).
-       - unknown: no estaba en state — chatter o pre-bot.
+    """Classifies the impact of a deleted message:
+       - signal_open: it was a signal with an OPEN position. Critical.
+       - signal_closed: it was an already closed signal. Informational.
+       - management: it was a Channel 1 alias (text/management message).
+       - unknown: not in state — chatter or pre-bot.
     """
 
     def _state_con_signal(self, channel, msg_id, status="open",
@@ -62,16 +63,16 @@ class TestClassifyDeletedMsgImpact:
         assert result["sig_id"] == "canal1_9999"
 
     def test_management_alias_canal1(self):
-        # canal1 abre con sticker (msg=10) y luego texto (msg=11) que
-        # registra alias. Si el canal borra el msg=11, NO es la señal
-        # principal sino el alias de gestión.
+        # Channel 1 opens with a sticker (msg=10), then text (msg=11) that
+        # registers an alias. If the channel deletes msg=11, it is NOT the
+        # main signal but the management alias.
         st = self._state_con_signal("canal1", 10, alias_id=11)
         result = _classify_deleted_msg_impact("canal1", 11, st)
-        # El alias 11 apunta al mismo Signal (msg_id=10). Lo clasificamos
-        # como "management" para distinguirlo de la señal principal.
+        # Alias 11 points to the same Signal (msg_id=10). We classify it
+        # as "management" to distinguish it from the main signal.
         assert result["kind"] == "management"
-        # El sig_id que devolvemos es el del SIGNAL real (msg_id principal)
-        # para que el log pueda correlacionar con la señal.
+        # The sig_id we return is the real SIGNAL's (main msg_id) so the log
+        # can correlate it with the signal.
         assert result["sig_id"] == "canal1_10"
 
     def test_unknown_msg(self):
@@ -81,14 +82,14 @@ class TestClassifyDeletedMsgImpact:
         assert result["sig_id"] is None
 
 
-# ────────────────────── B2 — canal1 MessageEdited diff ─────────────────────
+# ─────────────────── B2 — Channel 1 MessageEdited diff ─────────────────────
 
 class TestDiffCanal1Edit:
-    """Compara el parsed nuevo vs lo que ya tiene la Signal.
+    """Compares the newly parsed values with what the Signal already has.
 
-    Si algo material cambió (TPs, SL, range, direction), el bot debe alertar
-    porque la posición vive en MT5 con los valores VIEJOS. El operador tiene
-    que decidir si reajustar manualmente.
+    If anything material changed (TPs, SL, range, direction), the bot must
+    alert because the position lives in MT5 with the OLD values. The operator
+    has to decide whether to adjust manually.
     """
 
     def _sig(self, tps=None, sl=None, range_low=None, range_high=None,
@@ -121,8 +122,8 @@ class TestDiffCanal1Edit:
         assert diff["new"]["tps"] == [4700, 4715, 4725]
 
     def test_direction_cambia_es_critico(self):
-        # Cambiar BUY → SELL es un error fatal del proveedor que la posicion
-        # MT5 está en la dirección incorrecta. Marcado especial.
+        # Changing BUY → SELL is a fatal provider error: the MT5 position
+        # is in the wrong direction. Flagged specially.
         sig = self._sig(tps=[4700], sl=4680, direction="BUY")
         parsed = {"tps": [4700], "sl": 4680, "direction": "SELL"}
         diff = _diff_canal1_edit(sig, parsed)
@@ -130,35 +131,35 @@ class TestDiffCanal1Edit:
         assert diff["direction_changed"] is True
 
     def test_parsed_sin_tps_no_cuenta_como_cambio(self):
-        # Si el parser nuevo no extrajo TPs, no debemos asumir que han
-        # cambiado a [] — el edit puede traer solo SL o un texto distinto
-        # del que el parser saca menos info.
+        # If the new parser extracted no TPs, we must not assume they
+        # changed to [] — the edit may contain only an SL or different text
+        # from which the parser extracts less information.
         sig = self._sig(tps=[4700, 4710], sl=4680)
-        parsed = {"sl": 4680, "direction": "BUY"}   # sin "tps"
+        parsed = {"sl": 4680, "direction": "BUY"}   # no "tps"
         diff = _diff_canal1_edit(sig, parsed)
         assert diff["tps_changed"] is False
 
     def test_parsed_sin_sl_no_cuenta_como_cambio(self):
         sig = self._sig(tps=[4700, 4710], sl=4680)
-        parsed = {"tps": [4700, 4710], "direction": "BUY"}   # sin "sl"
+        parsed = {"tps": [4700, 4710], "direction": "BUY"}   # no "sl"
         diff = _diff_canal1_edit(sig, parsed)
         assert diff["sl_changed"] is False
 
 
-# ─────────── B3 — strict vs loose canal1 signal-text filter ───────────
+# ─────────── B3 — strict vs loose Channel 1 signal-text filter ─────────
 
 class TestStrictVsLooseCanal1Filter:
-    """Tras tightening de is_canal1_signal_text (commit d4bf1a6 — bug
-    canal1_19778), tenemos un filtro STRICT que requiere TP con nivel
-    numérico. Loggear cuando un texto pasaría el LOOSE pero falla el STRICT
-    nos da visibilidad de:
-      a) cuántos chatter textos rechaza el strict que el loose pasaba (bien).
-      b) si algún día rechaza una señal real (mal — habría que ajustar).
+    """After tightening is_canal1_signal_text (commit d4bf1a6 — bug
+    canal1_19778), we have a STRICT filter that requires a TP with a numeric
+    level. Logging when text would pass LOOSE but fails STRICT gives us
+    visibility into:
+      a) how much chatter the strict filter rejects that loose passed (good).
+      b) whether it ever rejects a real signal (bad — would need adjusting).
     """
 
     def test_chatter_caso_real_canal1_19778(self):
-        # El texto exacto que abrió 4 posiciones naked y se perdieron $129
-        # antes del fix d4bf1a6. STRICT lo rechaza, LOOSE lo aceptaba.
+        # The exact text that opened 4 naked positions and lost $129
+        # before fix d4bf1a6. STRICT rejects it; LOOSE accepted it.
         text = ("GOLD UPDATE\n"
                 "After the earlier TP1 hit we expect a buy continuation "
                 "soon. Stay tuned for the next trade.")
@@ -168,7 +169,7 @@ class TestStrictVsLooseCanal1Filter:
         assert result["strict_blocked_loose_signal"] is True
 
     def test_real_signal_pasa_ambos(self):
-        # Señal real con TPs numéricos pasa los 2 filtros, no genera anomaly.
+        # A real signal with numeric TPs passes both filters, no anomaly.
         text = ("BUY GOLD @ 4700\n"
                 "TP1 4710  TP2 4720\n"
                 "SL 4685")
@@ -178,7 +179,7 @@ class TestStrictVsLooseCanal1Filter:
         assert result["strict_blocked_loose_signal"] is False
 
     def test_texto_ajeno_falla_ambos(self):
-        # Mensaje sin dirección ni gold → ambos rechazan, no es interesante.
+        # Message with no direction or gold → both reject it, not interesting.
         text = "Good morning everyone."
         result = _strict_vs_loose_canal1_filter(text)
         assert result["strict"] is False

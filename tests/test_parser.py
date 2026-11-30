@@ -1,19 +1,19 @@
 """
-test_parser.py — Suite de regresión para parser.py.
+test_parser.py — Regression suite for parser.py.
 
-Cubre:
-  - is_canal2_entry / is_canal1_signal_text (detección)
-  - parse_canal2 / parse_canal1_text (parsing completo)
-  - _extract_range incluyendo abreviado "4785-90"
-  - _extract_tps con varios separadores y filtro de rango XAUUSD
-  - _extract_sl con alias SP
+Covers:
+  - is_canal2_entry / is_canal1_signal_text (detection)
+  - parse_canal2 / parse_canal1_text (full parsing)
+  - _extract_range including abbreviated "4785-90"
+  - _extract_tps with several separators and XAUUSD range filter
+  - _extract_sl with SP alias
   - dca_equispaced_prices (intra_dca)
-  - dca_limit_prices (DCA por step)
-  - far_extreme_price (extremo opuesto)
-  - predict_levels (BUY/SELL desde rango)
+  - dca_limit_prices (step-based DCA)
+  - far_extreme_price (opposite extreme)
+  - predict_levels (BUY/SELL from range)
 
-Casos REALES capturados del journal de produccion estan marcados con
-# REAL → conftest.py para no inventar y reflejar lo que el bot ve en vivo.
+REAL cases captured from the production journal are marked with
+# REAL → conftest.py so nothing is invented and it reflects what the bot sees live.
 """
 
 import pytest
@@ -78,14 +78,14 @@ class TestIsCanal2Entry:
         assert is_canal2_entry("XAU USD SELL NOW") is True
 
     def test_buy_now_with_range(self):
-        # Edit posterior con rango incluido — sigue siendo entry
+        # Later edit with range included — still an entry
         assert is_canal2_entry("XAU USD BUY NOW\n\n4795-4799") is True
 
     def test_buy_now_gold_alias(self):
         assert is_canal2_entry("GOLD BUY NOW") is True
 
     def test_full_signal_with_tps_sl(self):
-        # Mensaje completo (BUY NOW + range + TPs + SL) sigue siendo entry
+        # Full message (BUY NOW + range + TPs + SL) is still an entry
         assert is_canal2_entry(CANAL2_FULL_SIGNAL) is True
 
     def test_lowercase(self):
@@ -98,7 +98,7 @@ class TestIsCanal2Entry:
         assert is_canal2_entry("Close all positions") is False
 
     def test_just_buy_no_now(self):
-        # Sin "NOW" no es entry oficial canal 2
+        # Without "NOW" it is not an official Channel 2 entry
         assert is_canal2_entry("XAU USD BUY") is False
 
     def test_just_now_no_buy(self):
@@ -111,7 +111,7 @@ class TestIsCanal2Entry:
 # ─── is_canal1_signal_text ──────────────────────────────────────────────────
 
 class TestIsCanal1SignalText:
-    """Filtro relajado tras 2026-05-06: BUY/SELL/LONG/SHORT + GOLD/XAU/ORO + TP."""
+    """Relaxed filter after 2026-05-06: BUY/SELL/LONG/SHORT + GOLD/XAU/ORO + TP."""
 
     def test_canonical_sell_gold_now(self):
         assert is_canal1_signal_text(CANAL1_TEXT_SELL) is True
@@ -120,49 +120,49 @@ class TestIsCanal1SignalText:
         assert is_canal1_signal_text(CANAL1_TEXT_BUY_SINGLE) is True
 
     def test_relaxed_no_now(self):
-        # Variante sin "NOW" — debe pasar tras el relax
+        # Variant without "NOW" — must pass after the relaxation
         assert is_canal1_signal_text(CANAL1_TEXT_RELAXED) is True
 
     def test_long_xau_tp(self):
-        # Direccion alternativa "LONG"
+        # Alternative direction "LONG"
         assert is_canal1_signal_text("LONG XAU @4700 TP1 4710") is True
 
     def test_short_oro_tp(self):
-        # "ORO" como alias de gold (es)
+        # "ORO" as a Spanish alias for gold
         assert is_canal1_signal_text("SHORT ORO TP 4500") is True
 
     def test_missing_direction(self):
         assert is_canal1_signal_text("Gold @4700 TP1 4705") is False
 
     def test_missing_gold(self):
-        # Solo BUY + TP, sin XAU/GOLD/ORO
+        # Only BUY + TP, without XAU/GOLD/ORO
         assert is_canal1_signal_text("BUY @4700 TP1 4705") is False
 
     def test_missing_tp(self):
         assert is_canal1_signal_text("BUY GOLD @4700 SL 4690") is False
 
     def test_management_msg(self):
-        # "Move SL to BE" no es signal text
+        # "Move SL to BE" is not signal text
         assert is_canal1_signal_text("Move SL to BE") is False
 
     def test_empty(self):
         assert is_canal1_signal_text("") is False
 
     def test_status_update_no_es_senal(self):
-        """REGRESION canal1_19778 (2026-05-19): un parte de estado del canal
-        NO es una entrada. El bot lo tomo por señal, abrio 4 posiciones y las
-        dejo naked → el usuario las cerro a mano con -$129.
+        """REGRESSION canal1_19778 (2026-05-19): a channel status update
+        is NOT an entry. The bot took it as a signal, opened 4 positions and left
+        them naked → the user closed them manually at -$129.
 
-        El mensaje contiene 'buy', 'gold'/'xau' y la cadena 'TP' (en "TP1
-        hit"), pero NINGUN TP con precio. is_canal1_signal_text debe
-        rechazarlo: una señal real lleva TPs con NIVEL numerico."""
+        The message contains 'buy', 'gold'/'xau' and the string 'TP' (in "TP1
+        hit"), but NO TP with a price. is_canal1_signal_text must
+        reject it: a real signal carries TPs with a NUMERIC level."""
         update = ("**GOLD UPDATE — XAUUSD** Gold is still holding around our "
                   "buy entry zone at 4538-4540 after the earlier TP1 hit. "
                   "We already secured 80+ pips, price is consolidating.")
         assert is_canal1_signal_text(update) is False
 
     def test_tp_hit_announcement_no_es_senal(self):
-        """Anuncio puro de "TP hit" — menciona dir+gold+TP pero sin precio."""
+        """Pure "TP hit" announcement — mentions dir+gold+TP but no price."""
         assert is_canal1_signal_text("BUY GOLD — TP1 hit, 80 pips ✅") is False
 
 
@@ -173,24 +173,24 @@ class TestParseAbbreviatedRange:
         assert _parse_abbreviated_range("4785.0-4790.0") == (4785.0, 4790.0)
 
     def test_abbreviated_short(self):
-        # "4785-90" → 4790 expandido
+        # "4785-90" → expanded to 4790
         assert _parse_abbreviated_range("4785-90") == (4785.0, 4790.0)
 
     def test_abbreviated_with_centena_jump(self):
-        # "4795-05" debería expandir a 4805 si la diferencia hace sentido
+        # "4795-05" should expand to 4805 if the difference makes sense
         result = _parse_abbreviated_range("4795-05")
         assert result is not None
         lo, hi = result
-        # Acepta cualquier interpretación razonable (4795-4805 o 4795-4805)
+        # Accept any reasonable interpretation (4795-4805 or 4795-4805)
         assert lo == 4795.0
         assert hi in (4805.0,)
 
     def test_slash_separator(self):
-        # "4745/50" — usar / como separador
+        # "4745/50" — use / as separator
         assert _parse_abbreviated_range("4745/50") == (4745.0, 4750.0)
 
     def test_reverse_order_swap(self):
-        # "4790-4785" debería ordenar
+        # "4790-4785" should be sorted
         assert _parse_abbreviated_range("4790-4785") == (4785.0, 4790.0)
 
     def test_invalid_single_number(self):
@@ -210,7 +210,7 @@ class TestExtractRange:
         assert _extract_range(CANAL2_FULL_SIGNAL) == (4795.0, 4799.0)
 
     def test_canal1_abbreviated(self):
-        # CANAL1_TEXT_SELL tiene "4785-90"
+        # CANAL1_TEXT_SELL has "4785-90"
         result = _extract_range(CANAL1_TEXT_SELL)
         assert result == (4785.0, 4790.0)
 
@@ -218,14 +218,14 @@ class TestExtractRange:
         assert _extract_range("XAU USD BUY NOW") is None
 
     def test_filters_out_xauusd_implausible(self):
-        # IPs y typos como "192.168.1.1" o "33319" deben filtrarse
-        # (3-5 dígitos, 1000-9999 range)
-        assert _extract_range("192-168") is None  # fuera de rango XAUUSD
+        # IPs and typos like "192.168.1.1" or "33319" must be filtered out
+        # (3-5 digits, 1000-9999 range)
+        assert _extract_range("192-168") is None  # outside XAUUSD range
         assert _extract_range("100-200") is None
 
     @pytest.mark.parametrize("lo,hi", REAL_RANGES_CANAL2)
     def test_real_journal_ranges(self, lo, hi):
-        # Reconstruimos el texto como lo vería el bot
+        # Reconstruct the text as the bot would see it
         text = f"XAU USD BUY NOW\n\n{lo}-{hi}"
         assert _extract_range(text) == (lo, hi)
 
@@ -234,11 +234,11 @@ class TestExtractRange:
 
 class TestExtractTps:
     def test_full_signal(self):
-        # CANAL2_FULL_SIGNAL tiene 5 TPs: 4801, 4803, 4805, 4807, 4810
+        # CANAL2_FULL_SIGNAL has 5 TPs: 4801, 4803, 4805, 4807, 4810
         assert _extract_tps(CANAL2_FULL_SIGNAL) == [4801.0, 4803.0, 4805.0, 4807.0, 4810.0]
 
     def test_canal1_emojis(self):
-        # CANAL1_TEXT_SELL tiene 4 TPs con emoji
+        # CANAL1_TEXT_SELL has 4 TPs with emojis
         assert _extract_tps(CANAL1_TEXT_SELL) == [4780.0, 4775.0, 4770.0, 4765.0]
 
     def test_decimals(self):
@@ -250,21 +250,21 @@ class TestExtractTps:
         assert _extract_tps(text) == [4688.41, 4690.41, 4692.41]
 
     def test_single_tp(self):
-        # canal 2 a veces manda solo TP1 primero
+        # Channel 2 sometimes sends only TP1 first
         assert _extract_tps("TP1 4705.50") == [4705.5]
 
     def test_no_tps(self):
         assert _extract_tps("Move SL to BE") == []
 
     def test_filters_url_with_dots(self):
-        # "52.88.50" no debe matchear (más de 1 punto)
+        # "52.88.50" must not match (more than 1 dot)
         assert _extract_tps("URL 52.88.50.1 TP") == []
 
     def test_too_many_decimals_truncated_not_rejected(self):
-        # Comportamiento ACTUAL del regex: el grupo decimal es opcional con
-        # cuantificador {1,3}. Si hay >3 decimales, matchea el entero ("4705")
-        # y \b corta antes del ".". Resultado: 4705.0 (truncado, no rechazado).
-        # Esto es razonable: el broker MT5 redondea a su tick size igualmente.
+        # CURRENT regex behavior: the decimal group is optional with
+        # quantifier {1,3}. With >3 decimals, it matches the integer ("4705")
+        # and \b stops before the ".". Result: 4705.0 (truncated, not rejected).
+        # This is reasonable: the MT5 broker rounds to its tick size anyway.
         assert _extract_tps("TP1 4705.50000") == [4705.0]
 
 
@@ -281,11 +281,11 @@ class TestExtractSl:
         assert _extract_sl("SL 4791.5") == 4791.5
 
     def test_sp_alias(self):
-        # SP es alias de SL en canal 2 ("Stop Price")
+        # SP is an alias for SL in Channel 2 ("Stop Price")
         assert _extract_sl("SP 4716.50") == 4716.5
 
     def test_sp_with_levels(self):
-        # Caso real del journal: "TP1 4705.50\n\nSP 4716.50"
+        # Real case from the journal: "TP1 4705.50\n\nSP 4716.50"
         assert _extract_sl("TP1 4705.50\n\nSP 4716.50") == 4716.5
 
     def test_canal1_emoji(self):
@@ -299,14 +299,14 @@ class TestExtractSl:
         assert _extract_sl("sl 4700") == 4700.0
 
     def test_sl_requires_immediate_number(self):
-        # Comportamiento ACTUAL: el regex exige número INMEDIATAMENTE tras "SL "
-        # (separadores aceptados: ":" o whitespace, sin texto entremedio).
-        # "SL placed at 4700" → no matchea (palabra "placed" entre SL y 4700).
-        # Esto es defensivo: evita capturar números de mensajes no-SL.
-        # Si en el futuro quisiéramos capturar este caso, requeriría cambiar
-        # el regex (riesgo de falsos positivos).
+        # CURRENT behavior: the regex requires a number IMMEDIATELY after "SL "
+        # (accepted separators: ":" or whitespace, no text in between).
+        # "SL placed at 4700" → no match (word "placed" between SL and 4700).
+        # This is defensive: it avoids capturing numbers from non-SL messages.
+        # If we wanted to capture this case in the future, we would need to change
+        # the regex (risk of false positives).
         assert _extract_sl("SL placed at 4700 for safety") is None
-        # En cambio sí matchea cuando el número es inmediato:
+        # It does match, however, when the number is immediate:
         assert _extract_sl("SL 4700 for safety") == 4700.0
         assert _extract_sl("SL: 4700") == 4700.0
 
@@ -315,7 +315,7 @@ class TestExtractSl:
 
 class TestParseCanal2:
     def test_only_direction(self):
-        # "XAU USD BUY NOW" — primer mensaje del canal
+        # "XAU USD BUY NOW" — first message from the channel
         result = parse_canal2(CANAL2_ENTRY_NEW)
         assert result == {"direction": "BUY"}
 
@@ -324,7 +324,7 @@ class TestParseCanal2:
         assert result == {"direction": "SELL"}
 
     def test_direction_with_range(self):
-        # Edit con rango añadido
+        # Edit with range added
         result = parse_canal2(CANAL2_ENTRY_WITH_RANGE)
         assert result["direction"] == "SELL"
         assert result["range"] == (4585.0, 4590.0)
@@ -339,21 +339,21 @@ class TestParseCanal2:
         assert result["sl"] == 4791.0
 
     def test_buy_with_inverted_range_writing(self):
-        # Canal real escribe BUY como "high-low" → parser detecta y ordena
+        # Real channel writes BUY as "high-low" → parser detects and sorts
         result = parse_canal2(CANAL2_ENTRY_WITH_RANGE_BUY)
         assert result["direction"] == "BUY"
-        # range_low siempre <= range_high tras parse
+        # range_low is always <= range_high after parsing
         assert result["range"][0] <= result["range"][1]
 
     def test_management_msg_no_direction(self):
-        # Mensajes de gestión sin "BUY/SELL" obvio
+        # Management messages without an obvious "BUY/SELL"
         result = parse_canal2("TP1 hit running well")
         assert "direction" not in result
-        # Los TPs sin precio explícito no se extraen
+        # TPs without an explicit price are not extracted
         assert "tps" not in result
 
     def test_just_tps_and_sl(self):
-        # Reply en canal 2: "TP1 4705.50\nSL 4720"
+        # Reply in Channel 2: "TP1 4705.50\nSL 4720"
         result = parse_canal2("TP1 4705.50\nSL 4720")
         assert "direction" not in result
         assert result["tps"] == [4705.5]
@@ -363,7 +363,7 @@ class TestParseCanal2:
 # ─── parse_canal1_text ──────────────────────────────────────────────────────
 
 class TestParseCanal1Text:
-    """Implementación delega a parse_canal2 — comparte logica."""
+    """Implementation delegates to parse_canal2 — shares the logic."""
 
     def test_canal1_full_with_emojis(self):
         result = parse_canal1_text(CANAL1_TEXT_SELL)
@@ -373,10 +373,10 @@ class TestParseCanal1Text:
         assert result["sl"] == 4798.0
 
     def test_canal1_single_price_no_range(self):
-        # CANAL1_TEXT_BUY_SINGLE tiene "@4810" no rango
+        # CANAL1_TEXT_BUY_SINGLE has "@4810", not a range
         result = parse_canal1_text(CANAL1_TEXT_BUY_SINGLE)
         assert result["direction"] == "BUY"
-        # No debería tener range (es @ entry, no range)
+        # It should have no range (it is @ entry, not a range)
         assert "range" not in result
         assert result["tps"] == [4815.0, 4820.0, 4825.0, 4830.0]
         assert result["sl"] == 4800.0
@@ -385,36 +385,36 @@ class TestParseCanal1Text:
 # ─── dca_equispaced_prices ──────────────────────────────────────────────────
 
 class TestDcaEquispacedPrices:
-    """Niveles intra_dca: N-1 puntos equiespaciados, market en extremo cercano."""
+    """intra_dca levels: N-1 equally spaced points, market at the near extreme."""
 
     def test_buy_5_entries(self):
-        # n=5 → 4 limits descendentes desde range_high
-        # span=4, step=1.0 → market en 4799, limits en [4798, 4797, 4796, 4795]
+        # n=5 → 4 descending limits from range_high
+        # span=4, step=1.0 → market at 4799, limits at [4798, 4797, 4796, 4795]
         levels = dca_equispaced_prices("BUY", 4795.0, 4799.0, n_entries=5)
         assert levels == [4798.0, 4797.0, 4796.0, 4795.0]
 
     def test_sell_5_entries(self):
-        # SELL: market en range_low, limits ascendentes
+        # SELL: market at range_low, ascending limits
         levels = dca_equispaced_prices("SELL", 4795.0, 4799.0, n_entries=5)
         assert levels == [4796.0, 4797.0, 4798.0, 4799.0]
 
     def test_n_entries_1(self):
-        # n=1 → solo market, sin limits
+        # n=1 → market only, no limits
         assert dca_equispaced_prices("BUY", 4795.0, 4799.0, n_entries=1) == []
 
     def test_n_entries_2(self):
-        # n=2 → 1 limit en el extremo opuesto
+        # n=2 → 1 limit at the opposite extreme
         assert dca_equispaced_prices("BUY", 4795.0, 4799.0, n_entries=2) == [4795.0]
 
     def test_filter_by_entry_buy(self):
-        # entry_price=4797 → solo niveles < 4797 (lado adverso BUY)
+        # entry_price=4797 → only levels < 4797 (adverse side for BUY)
         levels = dca_equispaced_prices("BUY", 4795.0, 4799.0, n_entries=5,
                                         entry_price=4797.0)
         assert all(l < 4797.0 for l in levels)
         assert levels == [4796.0, 4795.0]
 
     def test_filter_by_entry_sell(self):
-        # entry_price=4797 → solo niveles > 4797 (lado adverso SELL)
+        # entry_price=4797 → only levels > 4797 (adverse side for SELL)
         levels = dca_equispaced_prices("SELL", 4795.0, 4799.0, n_entries=5,
                                         entry_price=4797.0)
         assert all(l > 4797.0 for l in levels)
@@ -424,7 +424,7 @@ class TestDcaEquispacedPrices:
 # ─── dca_limit_prices ───────────────────────────────────────────────────────
 
 class TestDcaLimitPrices:
-    """Niveles DCA por step (no equiespaciado por N)."""
+    """Step-based DCA levels (not equally spaced by N)."""
 
     def test_buy_step_1(self):
         # range 4795-4799, step=1 → 4798, 4797, 4796, 4795
@@ -445,21 +445,21 @@ class TestDcaLimitPrices:
 
 class TestFarExtremePrice:
     def test_buy_returns_low(self):
-        # BUY: el precio adverso es bajar → range_low
+        # BUY: the adverse price move is down → range_low
         assert far_extreme_price("BUY", 4795.0, 4799.0) == 4795.0
 
     def test_sell_returns_high(self):
-        # SELL: el precio adverso es subir → range_high
+        # SELL: the adverse price move is up → range_high
         assert far_extreme_price("SELL", 4795.0, 4799.0) == 4799.0
 
 
 # ─── predict_levels ────────────────────────────────────────────────────────
 
 class TestPredictLevels:
-    """Predicción provisional cuando llega rango sin TPs/SL."""
+    """Provisional prediction when the range arrives without TPs/SL."""
 
     def test_buy_offsets(self):
-        # Offsets re-calibrados 2026-05-15: (3,5,7,9)
+        # Offsets re-calibrated on 2026-05-15: (3,5,7,9)
         # entry = range_high = 4800
         # TPs = entry+[3,5,7,9] = [4803, 4805, 4807, 4809]
         # SL = range_low - 4 = 4791
@@ -476,7 +476,7 @@ class TestPredictLevels:
         assert result["sl"] == 4804.0
 
     def test_tp1_offset_is_3(self):
-        # TP1 re-calibrado a +3 (mediana real del canal = 2.82 USD)
+        # TP1 re-calibrated to +3 (real channel median = 2.82 USD)
         result = predict_levels("BUY", 4795.0, 4800.0)
         assert result["tps"][0] - 4800.0 == 3.0  # TP1 = entry + 3
 
@@ -489,11 +489,11 @@ class TestPredictLevels:
 # ─── levels_consistent_with_direction ──────────────────────────────────────
 
 class TestLevelsConsistentWithDirection:
-    """Validacion direccional de TPs/SL — detecta typos del canal.
+    """Directional validation of TPs/SL — detects channel typos.
 
-    Casos REALES del journal sesion 2026-05-13:
-      - canal2_12334: SL=4796 para BUY @ 4704 (typo del trader: queria 4696)
-      - canal2_12338: range/TPs absurdos para SELL @ 4680 (typo: 100usd off)
+    REAL cases from the 2026-05-13 journal session:
+      - canal2_12334: SL=4796 for BUY @ 4704 (trader typo: meant 4696)
+      - canal2_12338: absurd range/TPs for SELL @ 4680 (typo: 100 USD off)
     """
 
     def test_buy_all_valid(self):
@@ -513,34 +513,34 @@ class TestLevelsConsistentWithDirection:
         assert result["ok"] is True
 
     def test_buy_sl_above_entry_REJECTED(self):
-        """Caso real canal2_12334: BUY @ 4704.84 con SL=4796 (typo)."""
+        """Real case canal2_12334: BUY @ 4704.84 with SL=4796 (typo)."""
         from parser import levels_consistent_with_direction
         result = levels_consistent_with_direction(
             "BUY", entry=4704.84, tps=[4707.5], sl=4796.0)
         assert result["ok"] is False
         assert result["sl_ok"] is False
-        assert result["tps_ok"] is True  # los TPs si son validos
+        assert result["tps_ok"] is True  # the TPs are valid
         assert "SL=4796" in result["sl_problem"]
         assert "BUY" in result["sl_problem"]
 
     def test_sell_tps_above_entry_REJECTED(self):
-        """Caso real canal2_12338: SELL @ 4680.41 con TPs=[4778.5,4776.5,...]
-        (typo del range: 4780-4785 en vez de 4680-4685).
+        """Real case canal2_12338: SELL @ 4680.41 with TPs=[4778.5,4776.5,...]
+        (range typo: 4780-4785 instead of 4680-4685).
 
-        Nota: el SL=4789.5 SI esta al lado correcto para SELL (arriba del entry),
-        solo los TPs estan invertidos. El validador detecta solo eso."""
+        Note: SL=4789.5 IS on the correct side for SELL (above the entry),
+        only the TPs are inverted. The validator detects only that."""
         from parser import levels_consistent_with_direction
         result = levels_consistent_with_direction(
             "SELL", entry=4680.41,
             tps=[4778.5, 4776.5, 4774.5, 4772.5], sl=4789.5)
         assert result["ok"] is False
         assert result["tps_ok"] is False
-        assert result["sl_ok"] is True   # SL si esta al lado correcto (arriba)
-        assert len(result["tps_problems"]) == 4   # los 4 TPs invalidos
+        assert result["sl_ok"] is True   # SL is on the correct side (above)
+        assert len(result["tps_problems"]) == 4   # the 4 invalid TPs
         assert "TP1=4778.5" in result["tps_problems"][0]
 
     def test_partial_invalid_only_one_tp(self):
-        """Si solo 1 TP esta invalido, lo marca pero el resto OK."""
+        """If only 1 TP is invalid, it is flagged but the rest are OK."""
         from parser import levels_consistent_with_direction
         result = levels_consistent_with_direction(
             "BUY", entry=4700.0, tps=[4702, 4699, 4706])  # tp2=4699 < entry
@@ -557,13 +557,13 @@ class TestLevelsConsistentWithDirection:
         assert "SL=4690" in result["sl_problem"]
 
     def test_no_tps_no_sl_passes(self):
-        """Sin valores que validar, devuelve ok=True."""
+        """With no values to validate, it returns ok=True."""
         from parser import levels_consistent_with_direction
         result = levels_consistent_with_direction("BUY", entry=4700.0)
         assert result["ok"] is True
 
     def test_unknown_direction_passes(self):
-        """Direccion desconocida: no podemos validar, no bloqueamos."""
+        """Unknown direction: we cannot validate, so we do not block."""
         from parser import levels_consistent_with_direction
         result = levels_consistent_with_direction(
             "OTHER", entry=4700.0, tps=[4000], sl=9999)
@@ -573,67 +573,67 @@ class TestLevelsConsistentWithDirection:
         from parser import levels_consistent_with_direction
         result = levels_consistent_with_direction(
             "buy", entry=4700.0, tps=[4702], sl=4796)
-        assert result["sl_ok"] is False  # detecta typo aunque venga lowercase
+        assert result["sl_ok"] is False  # detects the typo even in lowercase
 
     def test_any_problem_field_for_logging(self):
-        """any_problem siempre devuelve el primer problema (para log/notify)."""
+        """any_problem always returns the first problem (for log/notify)."""
         from parser import levels_consistent_with_direction
         result = levels_consistent_with_direction(
             "BUY", entry=4700.0, tps=[4699], sl=4710)
-        # tps_problem aparece primero
+        # tps_problem appears first
         assert "TP1=4699" in result["any_problem"]
 
 
 # ─── validate_range_vs_entry ──────────────────────────────────────────────
 
 class TestValidateRangeVsEntry:
-    """Validacion del range vs entry para detectar typos del canal.
+    """Validation of range vs entry to detect channel typos.
 
-    Caso REAL canal2_12338 (sesion 2026-05-13): canal mando range
-    4780-4785 para SELL @ 4680.41 (typo +100 USD)."""
+    REAL case canal2_12338 (2026-05-13 session): the channel sent range
+    4780-4785 for SELL @ 4680.41 (typo +100 USD)."""
 
     def test_range_around_entry_ok(self):
         from parser import validate_range_vs_entry
-        # SELL @ 4680, range [4680-4685]: entry dentro del rango → ok
+        # SELL @ 4680, range [4680-4685]: entry inside the range → ok
         result = validate_range_vs_entry("SELL", 4680.0, 4680.0, 4685.0)
         assert result["ok"] is True
         assert result["min_dist_usd"] == 0.0
 
     def test_range_close_to_entry_ok(self):
         from parser import validate_range_vs_entry
-        # entry a 5usd del rango, dentro de tolerancia (default 30)
+        # entry 5 USD from the range, within tolerance (default 30)
         result = validate_range_vs_entry("BUY", 4700.0, 4705.0, 4710.0)
         assert result["ok"] is True
         assert result["min_dist_usd"] == 5.0
 
     def test_range_far_from_entry_REJECTED(self):
-        """Caso real canal2_12338: SELL @ 4680.41, range 4780.5-4785.5 (+100$)."""
+        """Real case canal2_12338: SELL @ 4680.41, range 4780.5-4785.5 (+$100)."""
         from parser import validate_range_vs_entry
         result = validate_range_vs_entry("SELL", 4680.41, 4780.5, 4785.5)
         assert result["ok"] is False
         assert result["min_dist_usd"] == pytest.approx(100.09, abs=0.1)
-        assert "Probable typo" in result["reason"]
+        assert "Likely channel typo" in result["reason"]
 
     def test_custom_max_dist(self):
         from parser import validate_range_vs_entry
-        # Con max_dist=5, un range a 6usd ya rechaza
+        # With max_dist=5, a range 6 USD away is already rejected
         result = validate_range_vs_entry("BUY", 4700.0, 4706.0, 4710.0,
                                          max_dist_usd=5.0)
         assert result["ok"] is False
 
 
 class TestPredictSlFromEntry:
-    """SL provisional desde entry cuando rechazamos el range del canal."""
+    """Provisional SL from entry when we reject the channel's range."""
 
     def test_buy_sl_below_entry(self):
         from parser import predict_sl_from_entry
-        # BUY: SL debe estar por debajo del entry
+        # BUY: SL must be below the entry
         sl = predict_sl_from_entry("BUY", 4700.0, offset_usd=10.0)
         assert sl == 4690.0
 
     def test_sell_sl_above_entry(self):
         from parser import predict_sl_from_entry
-        # SELL: SL debe estar por encima del entry
+        # SELL: SL must be above the entry
         sl = predict_sl_from_entry("SELL", 4700.0, offset_usd=10.0)
         assert sl == 4710.0
 
@@ -643,29 +643,29 @@ class TestPredictSlFromEntry:
         assert sl == 4690.0  # default offset = 10
 
     def test_canal2_12338_protective_sl(self):
-        """Caso real: SELL @ 4680.41 → SL protector deberia ser ~4690."""
+        """Real case: SELL @ 4680.41 → protective SL should be ~4690."""
         from parser import predict_sl_from_entry
         sl = predict_sl_from_entry("SELL", 4680.41)
         assert sl == 4690.41
 
 
 class TestCorrectTpTypos:
-    """Correccion de typos en TPs por interpolacion con vecinos.
+    """Correction of TP typos by interpolation with neighbors.
 
-    Caso REAL canal2_12382 (2026-05-14): BUY @ 4694.44, TP3 llego como
-    '46700' (typo) cuando los vecinos eran TP2=4698 y TP4=4702."""
+    REAL case canal2_12382 (2026-05-14): BUY @ 4694.44, TP3 arrived as
+    '46700' (typo) when the neighbors were TP2=4698 and TP4=4702."""
 
     def test_canal2_12382_real_case(self):
         from parser import correct_tp_typos
-        # BUY @ 4694.44, TPs con typo en indice 2
+        # BUY @ 4694.44, TPs with a typo at index 2
         tps = [4696.0, 4698.0, 46700.0, 4702.0, 4707.0]
         corrected, corrections = correct_tp_typos("BUY", 4694.44, tps)
         assert len(corrections) == 1
         assert corrections[0]["index"] == 2
         assert corrections[0]["original"] == 46700.0
-        # El correcto debe estar ~4700 (entre 4698 y 4702)
+        # The correct value must be ~4700 (between 4698 and 4702)
         assert corrected[2] == 4700.0
-        # Los demas TPs intactos
+        # The other TPs are intact
         assert corrected == [4696.0, 4698.0, 4700.0, 4702.0, 4707.0]
 
     def test_no_typo_no_change(self):
@@ -677,19 +677,19 @@ class TestCorrectTpTypos:
 
     def test_extra_zero_at_end(self):
         from parser import correct_tp_typos
-        # SELL @ 4700: TP2 con cero extra "46900" -> 4690
+        # SELL @ 4700: TP2 with an extra zero "46900" -> 4690
         tps = [4697.0, 46900.0, 4693.0]
         corrected, corrections = correct_tp_typos("SELL", 4700.0, tps)
         assert len(corrections) == 1
-        assert corrected[1] == 4690.0  # entre 4697 y 4693
+        assert corrected[1] == 4690.0  # between 4697 and 4693
 
     def test_uncorrectable_left_as_is(self):
         from parser import correct_tp_typos
-        # Un TP imposible sin candidato plausible queda igual
+        # An impossible TP with no plausible candidate is left as is
         tps = [4696.0, 999999.0]
         corrected, corrections = correct_tp_typos("BUY", 4694.0, tps)
-        # 999999 -> candidatos: 99999, 9999.99, ... ninguno cerca de 4694+-50
-        assert corrected[1] == 999999.0  # sin corregir
+        # 999999 -> candidates: 99999, 9999.99, ... none near 4694+-50
+        assert corrected[1] == 999999.0  # uncorrected
         assert corrections == []
 
     def test_no_entry_no_correction(self):

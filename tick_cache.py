@@ -1,20 +1,20 @@
 """
-tick_cache.py — Cache de ticks XAUUSD por día UTC.
+tick_cache.py — XAUUSD tick cache by UTC day.
 
-Estructura en disco:
-  data/ticks_cache/<YYYY-MM-DD>.parquet  → todos los ticks de ese día UTC
+On-disk structure:
+  data/ticks_cache/<YYYY-MM-DD>.parquet  → all ticks for that UTC day
 
-Uso:
+Usage:
   cache = TickCache(mt5_session)
   ticks_df = cache.get_ticks(t_from_utc, t_to_utc)
-  # Si falta algún día → lo descarga primero, lo cachea, devuelve subset.
+  # If any day is missing → download it first, cache it, return the subset.
 
-Diseño:
-  - Día = ventana UTC [00:00:00, 24:00:00). Independiente del server time.
-  - Si una señal cruza medianoche, get_ticks carga 2 archivos y los une.
-  - Días vacíos (fin de semana, festivos) se cachean también con DataFrame vacío
-    para no re-intentar descarga inútil.
-  - Compresión zstd → ratio ~3x mejor que default snappy.
+Design:
+  - Day = UTC window [00:00:00, 24:00:00). Independent of server time.
+  - If a signal crosses midnight, get_ticks loads 2 files and joins them.
+  - Empty days (weekends, holidays) are also cached with an empty DataFrame
+    so a useless download is not retried.
+  - zstd compression → ~3x better ratio than the default snappy.
 """
 
 import sys
@@ -30,30 +30,30 @@ TICKS_CACHE.mkdir(exist_ok=True, parents=True)
 
 
 class TickCache:
-    """Cache por día UTC. Necesita un MT5Session para descargas."""
+    """Cache by UTC day. Needs an MT5Session for downloads."""
 
     EMPTY_COLS = ["time_msc", "bid", "ask", "last", "volume", "flags", "time_utc"]
 
     def __init__(self, mt5_session, mem_days_cap: int = 25):
         """
-        mem_days_cap: máximo de DataFrames de día mantenidos en RAM (LRU).
-        Cada día son ~5-7 MB en RAM, así que 30 días = ~200 MB. Esto evita
-        re-leer parquet del disco en cada `get_ticks` durante un sweep
-        masivo (78 configs × 300 sigs = 24k lecturas — sin caché es el
-        bottleneck principal).
+        mem_days_cap: maximum number of daily DataFrames kept in RAM (LRU).
+        Each day is ~5-7 MB in RAM, so 30 days = ~200 MB. This avoids
+        re-reading parquet from disk on every `get_ticks` during a large
+        sweep (78 configs × 300 signals = 24k reads — without a cache this
+        is the main bottleneck).
         """
         self.mt5 = mt5_session
         self._mem: dict[date, pd.DataFrame] = {}
-        self._mem_order: list[date] = []  # insertion order para LRU
+        self._mem_order: list[date] = []  # insertion order for LRU
         self._mem_cap = mem_days_cap
 
     def _file_for_date(self, d: date) -> Path:
         return TICKS_CACHE / f"{d.isoformat()}.parquet"
 
     def _load_day_into_mem(self, d: date) -> pd.DataFrame:
-        """Devuelve el DataFrame del día d, cargándolo en RAM si no está.
+        """Returns the DataFrame for day d, loading it into RAM if not present.
 
-        Aplica LRU: si superamos `_mem_cap`, elimina el día más antiguo.
+        Applies LRU: if we exceed `_mem_cap`, evicts the oldest day.
         """
         if d in self._mem:
             # refresh LRU position
@@ -81,15 +81,15 @@ class TickCache:
         return self._file_for_date(d).exists()
 
     def ensure_day(self, d: date) -> int:
-        """Descarga y guarda los ticks de ese día UTC. Devuelve nº ticks."""
+        """Downloads and saves the ticks for that UTC day. Returns the tick count."""
         path = self._file_for_date(d)
         if path.exists():
-            return -1  # ya existía
+            return -1  # already existed
         t_from = datetime(d.year, d.month, d.day, tzinfo=timezone.utc)
         t_to   = t_from + timedelta(days=1)
         df = self.mt5.fetch_ticks(t_from, t_to)
         if len(df) == 0:
-            # Marcar día como vacío para no re-intentar
+            # Mark the day as empty so it is not retried
             empty = pd.DataFrame(columns=self.EMPTY_COLS)
             empty.to_parquet(path, index=False, compression="zstd")
             return 0
@@ -97,7 +97,7 @@ class TickCache:
         return len(df)
 
     def bulk_ensure(self, dates: list[date], verbose: bool = True) -> dict:
-        """Asegura cache de varios días. Reporta progreso."""
+        """Ensures the cache for several days. Reports progress."""
         stats = {"downloaded": 0, "cached_already": 0,
                  "total_ticks": 0, "empty_days": 0}
         n = len(dates)
@@ -113,11 +113,11 @@ class TickCache:
             if verbose:
                 print(f"  [{i+1:3d}/{n}] {d.isoformat()}: "
                       f"{ticks:>7,} ticks" if ticks > 0 else
-                      f"  [{i+1:3d}/{n}] {d.isoformat()}: vacío (fin de semana/festivo)")
+                      f"  [{i+1:3d}/{n}] {d.isoformat()}: empty (weekend/holiday)")
         return stats
 
     def get_ticks(self, t_from_utc: datetime, t_to_utc: datetime) -> pd.DataFrame:
-        """Devuelve ticks en [t_from, t_to]. Usa caché RAM (LRU) sobre días."""
+        """Returns ticks in [t_from, t_to]. Uses an in-memory LRU cache over days."""
         d_from = t_from_utc.date()
         d_to   = t_to_utc.date()
         days = []
@@ -132,7 +132,7 @@ class TickCache:
                 dfs.append(df)
         if not dfs:
             return pd.DataFrame(columns=self.EMPTY_COLS)
-        # Caso común: 1 solo día → evita concat
+        # Common case: a single day → avoid concat
         if len(dfs) == 1:
             all_df = dfs[0]
         else:
@@ -146,7 +146,7 @@ class TickCache:
 
     def cache_summary(self) -> dict:
         files = list(TICKS_CACHE.glob("*.parquet"))
-        # Solo contamos los con formato YYYY-MM-DD
+        # Only count files with the YYYY-MM-DD format
         day_files = [f for f in files if len(f.stem) == 10 and f.stem[4] == "-"]
         return {
             "n_days": len(day_files),

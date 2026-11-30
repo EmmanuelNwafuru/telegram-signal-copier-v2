@@ -1,8 +1,8 @@
 """
-Regresiones del time-stop notify-only.
+Regressions for the notify-only time-stop.
 
-El time-stop actual NO debe cerrar automaticamente; solo notifica y deja
-evidencia estructurada para analisis posterior en reconcile.py.
+The current time-stop must NOT close automatically; it only notifies and leaves
+structured evidence for later analysis in reconcile.py.
 """
 
 import sys

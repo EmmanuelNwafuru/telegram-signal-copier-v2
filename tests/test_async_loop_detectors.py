@@ -1,18 +1,17 @@
 """
-test_async_loop_detectors.py — Helpers PUROS de Batch E.
+test_async_loop_detectors.py — PURE helpers from Batch E.
 
-Batch E cubre fallos silenciosos de los async loops (pending_actions y
-dca_monitor) — sitios donde el bot puede quedar girando indefinidamente
-sin ejecutar nada y sin alerta:
+Batch E covers silent failures of the async loops (pending_actions and
+dca_monitor) — places where the bot can spin indefinitely without executing
+anything and without an alert:
 
-  - Null-tick streak: si mt5.symbol_info_tick devuelve None repetidamente
-    (broker desconectado, simbolo deslistado, etc.), los loops giran sin
-    progresar. Helper PURO decide cuando emitir anomaly.
+  - Null-tick streak: if mt5.symbol_info_tick keeps returning None
+    (broker disconnected, delisted symbol, etc.), the loops spin without
+    progress. A PURE helper decides when to emit an anomaly.
 
-  - Stuck transient retcode: si una pending action tiene un retcode
-    TRANSIENT que persiste >5min (autotrading desactivado permanentemente,
-    mercado cerrado por dias), el queue se queda atascado. Helper PURO
-    decide cuando emitir warning.
+  - Stuck transient retcode: if a pending action has a TRANSIENT retcode that
+    persists for >5min (autotrading permanently disabled, market closed for
+    days), the queue gets stuck. A PURE helper decides when to emit a warning.
 """
 import pytest
 
@@ -21,8 +20,8 @@ from dca_monitor import _should_alert_null_tick_streak as _dca_should_alert
 
 
 class TestPendingActionsNullTickStreak:
-    """Mismo patron que main._should_alert_sustained_disconnect:
-       True solo si — vamos por encima del threshold Y aun no alertamos.
+    """Same pattern as main._should_alert_sustained_disconnect:
+       True only if — we're above the threshold AND haven't alerted yet.
     """
 
     def test_streak_bajo_no_alerta(self):
@@ -43,8 +42,8 @@ class TestPendingActionsNullTickStreak:
 
 
 class TestDcaMonitorNullTickStreak:
-    """Mismo patron — el helper en dca_monitor es identico (extraido
-    compartido). Tests aqui para confirmar."""
+    """Same pattern — the helper in dca_monitor is identical (extracted
+    as shared). Tests here to confirm."""
 
     def test_streak_bajo_no_alerta(self):
         assert _dca_should_alert(
@@ -60,15 +59,15 @@ class TestDcaMonitorNullTickStreak:
 
 
 class TestStuckTransientRetcode:
-    """Si una pending action tiene retcode TRANSIENT y lleva >X seg en cola
-    sin avanzar, es senal de algo estructural (autotrading off, broker
-    desconectado). Helper decide si emitir warning (no DROP — queremos
-    seguir reintentando, solo notificar al user).
+    """If a pending action has a TRANSIENT retcode and has been queued for
+    >X seconds without progressing, it's a sign of something structural
+    (autotrading off, broker disconnected). The helper decides whether to
+    emit a warning (not DROP — we want to keep retrying, just notify the user).
     """
 
     def test_recien_creada_no_warning(self):
         from pending_actions import _stuck_transient_severity
-        # 10s con threshold 300 → no warning
+        # 10s with threshold 300 → no warning
         assert _stuck_transient_severity(
             retcode=10027, age_s=10, threshold_s=300,
             already_warned=False) is None
@@ -86,10 +85,10 @@ class TestStuckTransientRetcode:
             already_warned=True) is None
 
     def test_retcode_no_transient_no_warning(self):
-        # 10016 INVALID_STOPS no es TRANSIENT (es STOPS) — tiene su propio
-        # threshold (STOPS_STRUCTURAL_THRESHOLD_S=30s) que ya se aplica
-        # como DROP. Aqui solo cubrimos retcodes que estarian
-        # indefinidamente reintentandose sin esa proteccion.
+        # 10016 INVALID_STOPS is not TRANSIENT (it's STOPS) — it has its own
+        # threshold (STOPS_STRUCTURAL_THRESHOLD_S=30s) already applied as a
+        # DROP. Here we only cover retcodes that would otherwise be retried
+        # indefinitely without that protection.
         from pending_actions import _stuck_transient_severity
         assert _stuck_transient_severity(
             retcode=10016, age_s=500, threshold_s=300,

@@ -2,7 +2,7 @@ import csv
 import os
 from datetime import datetime
 
-import journal  # reutilizamos su _test_context para detectar test mode
+import journal  # reuse its _test_context to detect test mode
 from state import Signal
 
 LOG_DIR = os.path.join(os.path.dirname(__file__), "logs")
@@ -10,7 +10,7 @@ os.makedirs(LOG_DIR, exist_ok=True)
 
 SIGNALS_CSV = os.path.join(LOG_DIR, "signals.csv")
 ACTIONS_CSV = os.path.join(LOG_DIR, "actions.csv")
-# Ficheros separados para señales del canal de pruebas
+# Separate files for signals from the test channel
 SIGNALS_TEST_CSV = os.path.join(LOG_DIR, "signals_TEST.csv")
 ACTIONS_TEST_CSV = os.path.join(LOG_DIR, "actions_TEST.csv")
 
@@ -21,7 +21,7 @@ def _append(path: str, row: list):
 
 
 def _is_test_signal(signal: Signal) -> bool:
-    """True si esta señal viene del canal de pruebas (contextvar o registry)."""
+    """True if this signal comes from the test channel (contextvar or registry)."""
     sig_id = f"{signal.channel}_{signal.message_id}"
     return journal.is_test_signal(sig_id) or journal.is_test_mode()
 
@@ -40,7 +40,7 @@ def log_signal(signal: Signal, parsed: dict):
         signal.market_ticket,
     ])
     suffix = " [TEST]" if is_test else ""
-    print(f"[LOG]{suffix} Señal registrada: {signal.channel} {signal.direction} msg={signal.message_id}")
+    print(f"[LOG]{suffix} Signal logged: {signal.channel} {signal.direction} msg={signal.message_id}")
 
 
 def log_action(signal: Signal, action: str, price=None):
@@ -54,4 +54,4 @@ def log_action(signal: Signal, action: str, price=None):
         price if price is not None else "",
     ])
     suffix = " [TEST]" if is_test else ""
-    print(f"[LOG]{suffix} Acción: {action} | señal={signal.message_id} | precio={price}")
+    print(f"[LOG]{suffix} Action: {action} | signal={signal.message_id} | price={price}")

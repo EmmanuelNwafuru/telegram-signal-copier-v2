@@ -6,7 +6,7 @@ load_dotenv()
 def _require(key: str) -> str:
     val = os.getenv(key)
     if not val:
-        raise RuntimeError(f"Variable de entorno requerida no configurada: {key}")
+        raise RuntimeError(f"Required environment variable not configured: {key}")
     return val
 
 def _int(key: str) -> int:
@@ -26,23 +26,48 @@ CANAL_2_ID = _int("CANAL_2_ID")
 
 # Google Gemini
 GOOGLE_API_KEY = _require("GOOGLE_API_KEY")
+# AI intent parser used for the single PipCommander channel.
+AI_MODEL          = os.getenv("AI_MODEL", "gemini-2.5-flash-lite")
+# Free-tier quota is per MODEL (20 requests/day). On 429, rotate to the next
+# model instead of waiting hours for the daily reset.
+AI_FALLBACK_MODELS = [m.strip() for m in os.getenv(
+    "AI_FALLBACK_MODELS", "gemini-2.5-flash,gemini-flash-lite-latest"
+).split(",") if m.strip()]
+AI_DRY_RUN        = os.getenv("AI_DRY_RUN", "1") == "1"
+AI_MIN_CONFIDENCE = _float("AI_MIN_CONFIDENCE", 0.85)
+# Single-channel AI mode: Gemini interprets every new message from CANAL_1_ID.
+AI_INTENT_MODE    = os.getenv("AI_INTENT_MODE", "1") == "1"
+# PipCommander sends SL/TP after the entry, so entries start naked on purpose.
+AI_ALLOW_NAKED    = os.getenv("AI_ALLOW_NAKED", "1") == "1"
 
 # MT5
 MT5_LOGIN    = _int("MT5_LOGIN")
 MT5_PASSWORD = _require("MT5_PASSWORD")
 MT5_SERVER   = _require("MT5_SERVER")
-MT5_SYMBOL   = "XAUUSD"
+# VTMarkets does not expose a plain "XAUUSD" symbol; the tradeable gold
+# contract is XAUUSD-ECNc (min 0.01 lot, live tick). Override via .env if the
+# broker uses a different name.
+MT5_SYMBOL   = os.getenv("MT5_SYMBOL", "XAUUSD-ECNc")
 
-# Magic numbers separados por canal. Permite que el bot distinga al modificar/
-# cerrar qué operación vino de qué canal, y que nunca toque la del otro canal
-# (ni operaciones manuales, que tendrán magic distinto).
+# ─── Risk-based sizing (AI/PipCommander mode) ────────────────────────────────
+# LOT_SIZE below is legacy-only: AI trades are sized from account equity.
+RISK_PERCENT             = _float("RISK_PERCENT", 1.0)   # risk per single trade
+MAX_RISK_PERCENT         = _float("MAX_RISK_PERCENT", 3.0)  # cap for the whole stack
+# Price distance used to size a trade before the channel sends its SL.
+AI_FALLBACK_SL_DISTANCE  = _float("AI_FALLBACK_SL_DISTANCE", 2.0)
+# "Start closing" without an explicit fraction means close half the stack.
+AI_PARTIAL_DEFAULT_FRACTION = _float("AI_PARTIAL_DEFAULT_FRACTION", 0.5)
+
+# Magic numbers separated by channel. Lets the bot tell, when modifying/
+# closing, which trade came from which channel, and never touch the other channel's
+# trades (nor manual trades, which have a different magic).
 MT5_MAGIC_CANAL1 = 20260421
 MT5_MAGIC_CANAL2 = 20260422
-MT5_MAGIC = MT5_MAGIC_CANAL2  # alias por compatibilidad (código antiguo)
+MT5_MAGIC = MT5_MAGIC_CANAL2  # compatibility alias (old code)
 
 
 def magic_for(channel: str) -> int:
-    """Devuelve el magic number del canal. Default = canal2 (más activo)."""
+    """Returns the channel's magic number. Default = canal2 (the more active one)."""
     if channel == "canal1":
         return MT5_MAGIC_CANAL1
     return MT5_MAGIC_CANAL2
@@ -51,219 +76,218 @@ def magic_for(channel: str) -> int:
 LOT_SIZE = _float("LOT_SIZE", 0.01)
 
 
-# ─── Estrategias derivadas del análisis del JSON ─────────────────────────────
+# ─── Strategies derived from JSON analysis ──────────────────────────────────
 #
-# Toggles para activar/desactivar individualmente cada filtro. Los valores
-# por defecto son los que MAXIMIZAN EV según analyze_dca_deep.py sobre 1492
-# señales reales (2025+). Para rollback rápido: cambiar el valor a False
-# o 0 sin tocar el código.
+# Toggles to enable/disable each filter individually. Default values
+# MAXIMIZE EV per analyze_dca_deep.py over 1492 real signals (2025+). For a
+# quick rollback, change the value to False or 0 without touching the code.
 #
-# Resultados esperados con TODO activo (ver analyze_dca_deep.py):
-#   • Baseline 4-pos sin filtros:                $+1.710 ($+1,52/sig, MaxDD $3.584)
+# Expected results with EVERYTHING enabled (see analyze_dca_deep.py):
+#   • Baseline 4-pos without filters:           $+1.710 ($+1,52/sig, MaxDD $3.584)
 #   • + skip RE-ENTER + HR/2:                   $+2.005 ($+1,86/sig)
-#   • + TIME-STOP 60min (4-pos lot igual):       $+5.552 ($+4,93/sig) ⭐
+#   • + TIME-STOP 60min (4-pos same lot):        $+5.552 ($+4,93/sig) ⭐
 #
 
 # Skip RE-ENTER signals (point 2): WR=52% vs 65% baseline → +$328 EV
 STRATEGY_SKIP_REENTER = os.getenv("STRATEGY_SKIP_REENTER", "1") == "1"
 
 # HIGH RISK lot multiplier (point 1):
-#   1.0 = lot completo (avg $+11.75/sig, n=16, alta variance)
-#   0.5 = lot/2 (avg $+5.88/sig, recomendado por sample pequeño) ⭐
-#   0.0 = ignorar señal HIGH RISK
+#   1.0 = full lot (avg $+11.75/sig, n=16, high variance)
+#   0.5 = lot/2 (avg $+5.88/sig, recommended due to small sample) ⭐
+#   0.0 = ignore HIGH RISK signal
 STRATEGY_HIGH_RISK_LOT_MULT = _float("STRATEGY_HIGH_RISK_LOT_MULT", 0.5)
 
-# TIME-STOP defensivo en minutos (point 7): cierra posiciones que llevan
-# >N min sin haber tocado TP/SL → corta perdedoras antes de que se conviertan
-# en SL completo. 60min es el óptimo del análisis (+$3.842 EV vs baseline).
-#   60 = óptimo (+$5.552 total)
-#   90 = +$5.644 total (mejor por $92, prácticamente igual)
-#   30 = +$5.250 (más agresivo)
-#    0 = desactivado
+# Defensive TIME-STOP in minutes (point 7): closes positions that have
+# run for >N min without touching TP/SL → cuts losers before they turn into
+# a full SL. 60min is the analysis optimum (+$3.842 EV vs baseline).
+#   60 = optimal (+$5.552 total)
+#   90 = +$5.644 total (better by $92, practically the same)
+#   30 = +$5.250 (more aggressive)
+#    0 = disabled
 STRATEGY_TIME_STOP_MIN = int(os.getenv("STRATEGY_TIME_STOP_MIN", "60"))
 
-# Post-SL momentum (point 4): tras un SL rápido (<10 min), la siguiente señal
-# tiene P(TP5)=29% (vs base 14%). PERO mandar TODO a TP5 da -$400.
-# La estrategia óptima es usar DCA escalonado normal pero capando el TP máximo
-# en TP4, evitando esperar a TP5 que rara vez llega → +$1.078 vs +$422 sin cap.
+# Post-SL momentum (point 4): after a fast SL (<10 min), the next signal
+# has P(TP5)=29% (vs 14% baseline). BUT sending EVERYTHING to TP5 loses -$400.
+# The optimal strategy is normal staggered DCA but capping the maximum TP
+# at TP4, avoiding the wait for TP5 which rarely arrives → +$1.078 vs +$422 without cap.
 STRATEGY_POST_SL_TP_CAP_ENABLED = os.getenv("STRATEGY_POST_SL_TP_CAP", "1") == "1"
 STRATEGY_POST_SL_TP_CAP_INDEX   = int(os.getenv("STRATEGY_POST_SL_TP_CAP_INDEX", "3"))  # TP4
 STRATEGY_POST_SL_WINDOW_MIN     = int(os.getenv("STRATEGY_POST_SL_WINDOW_MIN", "30"))
 STRATEGY_POST_SL_MAX_DURATION_S = int(os.getenv("STRATEGY_POST_SL_MAX_DURATION_S", "600"))
 
 
-# ─── Estrategias por canal (validadas IS/OOS 2026 con M1 real) ──────────────
+# ─── Per-channel strategies (validated IS/OOS 2026 with real M1) ────────────
 #
-# Resultado análisis tick-a-tick analyze_real_price_2026.py (308+490 señales 2026,
-# split IS=ene-feb / OOS=mar-abr, costes spread+slip=$0.80/trade, lote 0.01):
+# Tick-by-tick analysis result from analyze_real_price_2026.py (308+490 2026 signals,
+# split IS=Jan-Feb / OOS=Mar-Apr, spread+slippage costs=$0.80/trade, 0.01 lot):
 #
-# CANAL 1 — extremes/2p TP3+TS60 (mejor robusto):
+# CHANNEL 1 — extremes/2p TP3+TS60 (best robust):
 #   IS  : $+1187 avg$+8.48 WR 63% DD$70  Sharpe+0.277 n=140
 #   OOS : $+1509 avg$+8.98 WR 70% DD$119 Sharpe+0.421 n=168
 #
-# CANAL 2 — intra_dca/4p TP4+BE1 (más robusto, BE protege DD):
+# CHANNEL 2 — intra_dca/4p TP4+BE1 (more robust, BE protects DD):
 #   IS  : $+901  avg$+3.92 WR 76% DD$220 Sharpe+0.226 n=230
 #   OOS : $+611  avg$+2.35 WR 79% DD$893 Sharpe+0.042 n=260
 #
-# AVISO: Las estrategias TP2 catastróficas en OOS (-$4200) confirman que el
-# régimen de marzo-abril 2026 difiere del de ene-feb. Las TP3/TP4 sobreviven
-# pero con expectativa OOS reducida vs IS. 4 meses no es muestra grande.
+# WARNING: The catastrophic TP2 strategies in OOS (-$4200) confirm that the
+# March-April 2026 regime differs from January-February. TP3/TP4 survive
+# but with reduced OOS expectation vs IS. Four months is not a large sample.
 
-# ─── Estrategia consensuada para semana de prueba (jue 23/abr → mié 29/abr) ──
+# ─── Consensus strategy for trial week (Thu Apr 23 → Wed Apr 29) ────────────
 #
-# Decisiones acordadas tras descartar simulación masiva:
-#   • Lote conservador 0.01 (sin partial close por ahora)
-#   • Ambos canales con intra_dca y 5 entradas máx (market + 4 limits en rango)
-#   • TPs ESCALONADOS por orden de apertura (target_tp_index=-1):
+# Decisions agreed after discarding the large-scale simulation:
+#   • Conservative 0.01 lot (no partial close for now)
+#   • Both channels with intra_dca and max 5 entries (market + 4 limits in range)
+#   • STAGGERED TPs by opening order (target_tp_index=-1):
 #       ticket 1 → TP1, ticket 2 → TP2, …, ticket 5 → TP5
-#   • Sin BE automático: el classifier aplica los mensajes de gestión del canal
-#   • Time-stop 60min: NO cierra solo, NOTIFICA al usuario por Telegram con
-#     una recomendación contextual; el usuario decide qué hacer
-#   • Caso C adverse: nueva acción "rescue_market" — mantener original + abrir
-#     market en precio adverso (entrada óptima); SL común; TPs por calidad de
-#     entrada (original→TP1, rescue→último TP disponible)
+#   • No automatic BE: the classifier applies the channel's management messages
+#   • Time-stop 60min: does NOT close on its own, NOTIFIES the user via Telegram with
+#     a contextual recommendation; the user decides what to do
+#   • Adverse case C: new action "rescue_market" — keep the original + open a
+#     market at the adverse price (optimal entry); shared SL; TPs by entry
+#     quality (original→TP1, rescue→last available TP)
 
-# CANAL 1 — modo scale_out (semana de prueba 2026-05-17).
-# Al llegar la senal se abren NUM_ENTRIES posiciones market de LOT_SIZE de
-# golpe (sin DCA, sin doble market). TPs escalonados: pos k -> TPk. Cada
-# posicion se cierra en su TP -> "scaling out" / cierres parciales.
-# Canal 1 suele tener 4 TPs -> 4 legs -> 0.04 lote total.
-# Rollback: STRATEGY_C1_ENTRY_MODE=intra_dca recupera el comportamiento DCA.
+# CHANNEL 1 — scale_out mode (trial week 2026-05-17).
+# When the signal arrives, NUM_ENTRIES market positions of LOT_SIZE are
+# opened at once (no DCA, no double market). Staggered TPs: position k -> TPk. Each
+# position closes at its TP -> "scaling out" / partial closes.
+# Channel 1 usually has 4 TPs -> 4 legs -> 0.04 lot total.
+# Rollback: STRATEGY_C1_ENTRY_MODE=intra_dca restores DCA behavior.
 STRATEGY_C1_ENTRY_MODE      = os.getenv("STRATEGY_C1_ENTRY_MODE", "scale_out")
 STRATEGY_C1_NUM_ENTRIES     = int(os.getenv("STRATEGY_C1_NUM_ENTRIES", "4"))
-STRATEGY_C1_TARGET_TP_INDEX = int(os.getenv("STRATEGY_C1_TARGET_TP_INDEX", "-1"))  # -1 = escalonado
+STRATEGY_C1_TARGET_TP_INDEX = int(os.getenv("STRATEGY_C1_TARGET_TP_INDEX", "-1"))  # -1 = staggered
 STRATEGY_C1_TIME_STOP_MIN   = int(os.getenv("STRATEGY_C1_TIME_STOP_MIN", "60"))    # notify only
-STRATEGY_C1_BE_TP_INDEX     = int(os.getenv("STRATEGY_C1_BE_TP_INDEX", "-1"))      # -1 = sin BE
+STRATEGY_C1_BE_TP_INDEX     = int(os.getenv("STRATEGY_C1_BE_TP_INDEX", "-1"))      # -1 = no BE
 
-# CANAL 2 — modo scale_out (semana de prueba 2026-05-17). Igual que C1:
-# NUM_ENTRIES posiciones market de golpe, TPs escalonados (pos k -> TPk),
-# cierres parciales segun el precio toca cada TP. Sin DCA, sin doble market.
-# Canal 2 suele tener 5 TPs -> 5 legs -> 0.05 lote total.
-# BE@TP1 ACTIVADO (default 0): al tocar TP1, BE mueve el SL de las legs
-# restantes a su entry -> asegura TP1 y el resto corre sin riesgo. El
-# escalonado lo activa target_tp_index=-1.
-# Rollback: STRATEGY_C2_ENTRY_MODE=intra_dca recupera el comportamiento DCA.
+# CHANNEL 2 — scale_out mode (trial week 2026-05-17). Same as C1:
+# NUM_ENTRIES market positions at once, staggered TPs (position k -> TPk),
+# partial closes as price touches each TP. No DCA, no double market.
+# Channel 2 usually has 5 TPs -> 5 legs -> 0.05 lot total.
+# BE@TP1 ENABLED (default 0): on touching TP1, BE moves the SL of the remaining
+# legs to their entry -> secures TP1 and the rest runs risk-free. Staggering
+# is activated by target_tp_index=-1.
+# Rollback: STRATEGY_C2_ENTRY_MODE=intra_dca restores DCA behavior.
 STRATEGY_C2_ENTRY_MODE      = os.getenv("STRATEGY_C2_ENTRY_MODE", "scale_out")
 STRATEGY_C2_NUM_ENTRIES     = int(os.getenv("STRATEGY_C2_NUM_ENTRIES", "5"))
-STRATEGY_C2_TARGET_TP_INDEX = int(os.getenv("STRATEGY_C2_TARGET_TP_INDEX", "-1"))  # -1 = escalonado
-STRATEGY_C2_BE_TP_INDEX     = int(os.getenv("STRATEGY_C2_BE_TP_INDEX", "0"))       # 0 = BE en TP1
+STRATEGY_C2_TARGET_TP_INDEX = int(os.getenv("STRATEGY_C2_TARGET_TP_INDEX", "-1"))  # -1 = staggered
+STRATEGY_C2_BE_TP_INDEX     = int(os.getenv("STRATEGY_C2_BE_TP_INDEX", "0"))       # 0 = BE at TP1
 STRATEGY_C2_TIME_STOP_MIN   = int(os.getenv("STRATEGY_C2_TIME_STOP_MIN", "60"))    # notify only
 
-# ─── Estrategia C: CLOSE_FIRST canal2 — rescate BE ──────────────────────────
-# Cuando el canal 2 manda "close first entries" SIN que la posición esté en
-# profit, en vez de cerrar a mercado en pérdida ponemos TP=BE en todas las
-# posiciones (aprovecha rebotes rápidos al entry) y armamos un time-stop:
-# si tras N segundos quedan posiciones abiertas, se cierran a mercado.
-# Análisis 19+20 may: rescata canal2_12691 (−$26.55 → ~−$0.50).
-#   STRATEGY_C2_CLOSE_FIRST_BE_ENABLED   : 1 activa la rama de rescate.
-#   STRATEGY_C2_CLOSE_FIRST_BE_TIMEOUT_S : segundos antes del cierre a mercado.
-#   STRATEGY_C2_CLOSE_FIRST_PROFIT_PTS   : profit (pts) por encima del cual se
-#       usa la lógica clásica (cerrar mitad) en lugar del rescate BE.
+# ─── Strategy C: CLOSE_FIRST on Channel 2 — BE rescue ───────────────────────
+# When Channel 2 sends "close first entries" WITHOUT the position being in
+# profit, instead of closing at market at a loss we set TP=BE on all
+# positions (to catch quick bounces to entry) and arm a time-stop:
+# if positions are still open after N seconds, they are closed at market.
+# May 19+20 analysis: rescues canal2_12691 (−$26.55 → ~−$0.50).
+#   STRATEGY_C2_CLOSE_FIRST_BE_ENABLED   : 1 enables the rescue branch.
+#   STRATEGY_C2_CLOSE_FIRST_BE_TIMEOUT_S : seconds before the market close.
+#   STRATEGY_C2_CLOSE_FIRST_PROFIT_PTS   : profit (pts) above which the
+#       classic logic (close half) is used instead of the BE rescue.
 STRATEGY_C2_CLOSE_FIRST_BE_ENABLED   = os.getenv("STRATEGY_C2_CLOSE_FIRST_BE_ENABLED", "1") == "1"
 STRATEGY_C2_CLOSE_FIRST_BE_TIMEOUT_S = int(os.getenv("STRATEGY_C2_CLOSE_FIRST_BE_TIMEOUT_S", "60"))
 STRATEGY_C2_CLOSE_FIRST_PROFIT_PTS   = float(os.getenv("STRATEGY_C2_CLOSE_FIRST_PROFIT_PTS", "0.5"))
 
-# ─── Double Market: doble entrada inicial con TPs distintos ─────────────────
+# ─── Double Market: double initial entry with different TPs ─────────────────
 #
-# Cambio 2026-05-13. Inquietud del usuario: "muchas veces se llega a TP1, TP2
-# o TP3 pero solo se ha abierto una operacion. Subiendo lotaje y dejandolas
-# correr se podria sacar mas ganancia."
+# Change on 2026-05-13. User concern: "often price reaches TP1, TP2
+# or TP3 but only one trade was opened. Increasing the lot and letting them
+# run could earn more."
 #
-# Datos del journal real (74 trades): solo 4 de 41 wins (10%) capturaron mas
-# alla de TP1. El otro 90% cobro pequeno y se quedo mirando como el precio
-# seguia subiendo.
+# Real journal data (74 trades): only 4 of 41 wins (10%) captured more
+# than TP1. The other 90% took a small profit and watched as price
+# kept rising.
 #
-# Estructura nueva (cuando flag activo):
-#   Pos A market (LOT_SIZE) → TP=TP1 (asegura ganancia rapida)
-#   Pos B market (LOT_SIZE) → TP=TP_INDEX_B (deja correr al medio plazo)
-#   DCAs limit (NUM_ENTRIES-1) → TPs escalonados (capturan mechazos)
+# New structure (when the flag is on):
+#   Pos A market (LOT_SIZE) → TP=TP1 (secures quick profit)
+#   Pos B market (LOT_SIZE) → TP=TP_INDEX_B (runs for the medium term)
+#   DCAs limit (NUM_ENTRIES-1) → staggered TPs (catch wicks)
 #
-# Cuando precio toca TP1 → BE@TP1 mueve SL de TODAS las pos a su entry.
+# When price touches TP1 → BE@TP1 moves the SL of ALL positions to their entry.
 #
-# La Pos B usa el mecanismo `tp_overrides` (mismo patron que rescue_market).
-# Si el flag esta off, comportamiento legacy (1 sola pos market).
-# 2026-05-17: OFF por defecto — sustituido por el modo scale_out (ver arriba).
+# Pos B uses the `tp_overrides` mechanism (same pattern as rescue_market).
+# If the flag is off, legacy behavior (a single market position).
+# 2026-05-17: OFF by default — replaced by scale_out mode (see above).
 STRATEGY_DOUBLE_MARKET_ENABLED  = os.getenv("STRATEGY_DOUBLE_MARKET_ENABLED", "0") == "1"
 STRATEGY_DOUBLE_MARKET_TP_INDEX = int(os.getenv("STRATEGY_DOUBLE_MARKET_TP_INDEX", "2"))  # TP3 (0-indexed)
 
-# Time-stop comportamiento: 1 = solo notificar al usuario (no cerrar);
-#                           0 = cerrar automáticamente (modo legacy).
+# Time-stop behavior: 1 = only notify the user (do not close);
+#                     0 = close automatically (legacy mode).
 STRATEGY_TIME_STOP_NOTIFY_ONLY = os.getenv("STRATEGY_TIME_STOP_NOTIFY_ONLY", "1") == "1"
 
-# Tolerancia (en USD) para clasificar A_inside cuando el entry está cerca de
-# un extremo del rango. Si |entry - rango| ≤ tolerancia → tratamos como A.
-# Evita que 0.45$ de diferencia por ruido de spread caiga en B_favorable o
-# C_adverse y aplique lógica equivocada.
+# Tolerance (in USD) for classifying A_inside when the entry is close to
+# a range extreme. If |entry - range| ≤ tolerance → treat as A.
+# Prevents a $0.45 spread-noise difference from falling into B_favorable or
+# C_adverse and applying the wrong logic.
 STRATEGY_RANGE_TOLERANCE_USD = _float("STRATEGY_RANGE_TOLERANCE_USD", 1.0)
 
-# Separación mínima (USD) entre el fill de UN DCA y el fill ANTERIOR (market
-# o DCA previo) para considerar la apertura útil. Cuando el precio se mueve
-# muy rápido (dump/spike), varios niveles consecutivos pueden ejecutarse en
-# el mismo tick → fills a $0.06 de distancia entre sí, sin promediar nada.
-# Visto en sesión 28-abr: canal2_12006 abrió 2 posiciones a $0.06 y canal2_12003
-# abrió 2 posiciones a $0.32. Estos fills "redundantes" duplican la pérdida
-# sin mejorar la entrada media.
+# Minimum separation (USD) between ONE DCA fill and the PREVIOUS fill (market
+# or earlier DCA) for the entry to count as useful. When price moves
+# very fast (dump/spike), several consecutive levels can execute in
+# the same tick → fills $0.06 apart, without improving the average at all.
+# Seen in the Apr 28 session: canal2_12006 opened 2 positions $0.06 apart and canal2_12003
+# opened 2 positions $0.32 apart. These "redundant" fills double the loss
+# without improving the average entry.
 #
-# Comportamiento: si el siguiente DCA fill quedaría a < SEPARATION del fill
-# anterior, se DESCARTA ese nivel (se hace pop del pending sin abrir orden).
-# El monitor sigue vigilando los niveles más alejados.
+# Behavior: if the next DCA fill would be < SEPARATION from the previous fill,
+# that level is DISCARDED (pop from pending without opening an order).
+# The monitor keeps watching the more distant levels.
 #
-# MIN_SEPARATION ahora es DINAMICO (cambio 2026-05-15, Commit C):
-# El umbral efectivo = max(SEPARATION_USD floor, range_width * SEPARATION_PCT).
-# Razon: 0.5 fijo era demasiado estricto — saltaba mechazos legitimos a
-# $0.40 de distancia. Con rangos tipicos de $4-5, el dinamico sale ~0.25,
-# capturando el doble de mechazos sin reintroducir fills redundantes.
+# MIN_SEPARATION is now DYNAMIC (change 2026-05-15, Commit C):
+# Effective threshold = max(SEPARATION_USD floor, range_width * SEPARATION_PCT).
+# Reason: a fixed 0.5 was too strict — it skipped legitimate wicks
+# $0.40 away. With typical $4-5 ranges, the dynamic value comes out ~0.25,
+# catching twice as many wicks without reintroducing redundant fills.
 #
-# 0 en el floor = desactivado (legacy: cualquier fill consecutivo se acepta).
+# 0 in the floor = disabled (legacy: any consecutive fill is accepted).
 STRATEGY_DCA_MIN_SEPARATION_USD = _float("STRATEGY_DCA_MIN_SEPARATION_USD", 0.25)
 STRATEGY_DCA_MIN_SEPARATION_PCT = _float("STRATEGY_DCA_MIN_SEPARATION_PCT", 0.05)
 
-# Timeout (segundos) del defer anti-TP-duplicado en dca_monitor. Cuando un
-# nivel DCA se toca pero aun no hay TP escalonado para esa posicion (el canal
-# manda TPs en oleadas), el monitor DIFIERE la apertura esperando mas TPs.
-# Si tras este timeout no llegan, abre IGUAL con el ultimo TP disponible
-# (TP duplicado es mejor que perder el DCA — canal2_12379 perdio -$16.49
-# por no abrir DCAs cuando el canal mando TP1 solo primero).
+# Timeout (seconds) for the anti-duplicate-TP defer in dca_monitor. When a
+# DCA level is touched but there is not yet a staggered TP for that position (the
+# channel sends TPs in waves), the monitor DEFERS the opening while waiting for more TPs.
+# If none arrive after this timeout, it opens ANYWAY with the last available TP
+# (a duplicate TP is better than losing the DCA — canal2_12379 lost -$16.49
+# by not opening DCAs when the channel first sent TP1 only).
 STRATEGY_DCA_DEFER_TIMEOUT_S = _float("STRATEGY_DCA_DEFER_TIMEOUT_S", 3.0)
 
-# ─── Layered logic Etapa 2 — qué hacer al llegar el rango ───────────────────
+# ─── Layered logic Stage 2 — what to do when the range arrives ──────────────
 #
-# Cuando llega el rango (texto C1 ~2min después del sticker, edits C2 segundos
-# después del "BUY NOW"), evaluamos dónde quedó el precio respecto al rango:
+# When the range arrives (C1 text ~2min after the sticker, C2 edits seconds
+# after "BUY NOW"), we evaluate where the price ended up relative to the range:
 #
-#   • Caso A (dentro del rango ± STRATEGY_RANGE_TOLERANCE_USD):
-#     aplica SL/TPs reales, abre los limits del entry_mode (intra_dca).
+#   • Case A (inside the range ± STRATEGY_RANGE_TOLERANCE_USD):
+#     apply real SL/TPs, open the entry_mode limits (intra_dca).
 #
-#   • Caso B (fuera FAVORABLE — la posición ya está en profit):
-#     misma acción que A para C1 y C2 (b1) — abrir DCAs y aplicar SL/TPs.
-#     Aceptamos el riesgo de TP1 ajustado en C2.
+#   • Case B (outside, FAVORABLE — the position is already in profit):
+#     same action as A for C1 and C2 (b1) — open DCAs and apply SL/TPs.
+#     We accept the risk of an adjusted TP1 in C2.
 #
-#   • Caso C (fuera ADVERSO — la posición está en pérdida):
-#     - "rescue_market"      → mantener original + abrir market en precio
-#                              actual (entrada óptima); SL común; TPs por
-#                              calidad: original→TP1, rescue→último TP.
-#                              ⭐ Default consensuado para semana de prueba.
-#     - "close"              → cierra el market, no abre limits (legacy safety)
-#     - "hold_with_limits"   → mantiene market + abre limits del rango
-#     - "hold_no_limits"     → mantiene market sin limits (SL del proveedor)
-#     - "hold_sl_to_extreme" → mantiene market con SL al extremo del rango
+#   • Case C (outside, ADVERSE — the position is at a loss):
+#     - "rescue_market"      → keep the original + open a market at the
+#                              current price (optimal entry); shared SL; TPs by
+#                              quality: original→TP1, rescue→last TP.
+#                              ⭐ Agreed default for the trial week.
+#     - "close"              → close the market, open no limits (legacy safety)
+#     - "hold_with_limits"   → keep the market + open range limits
+#     - "hold_no_limits"     → keep the market with no limits (broker's SL)
+#     - "hold_sl_to_extreme" → keep the market with SL at the range extreme
 STRATEGY_C1_ADVERSE_ACTION = os.getenv("STRATEGY_C1_ADVERSE_ACTION", "rescue_market")
 STRATEGY_C2_ADVERSE_ACTION = os.getenv("STRATEGY_C2_ADVERSE_ACTION", "rescue_market")
 
-# Canal 1 stickers (opcionales hasta primer arranque)
+# Channel 1 stickers (optional until the first startup)
 CANAL1_BUY_STICKER_ID  = int(os.getenv("CANAL1_BUY_STICKER_ID"))  if os.getenv("CANAL1_BUY_STICKER_ID")  else None
 CANAL1_SELL_STICKER_ID = int(os.getenv("CANAL1_SELL_STICKER_ID")) if os.getenv("CANAL1_SELL_STICKER_ID") else None
 
-# Canal de pruebas (opcional) — si se configura, el bot procesa mensajes de ese
-# canal como si fueran del Canal 1 o Canal 2 según el contenido/prefijo.
+# Test channel (optional) — if configured, the bot processes messages from that
+# channel as if they came from Channel 1 or Channel 2 based on content/prefix.
 TEST_CHANNEL_ID = int(os.getenv("TEST_CHANNEL_ID")) if os.getenv("TEST_CHANNEL_ID") else None
 
-# Canal/usuario de notificaciones del bot (time-stop, eventos críticos, etc.).
-# Si no se configura, el bot envía a "me" (Saved Messages del propio usuario).
-# Acepta un ID numérico (-100xxxx para canales) o "me".
+# Channel/user for the bot's notifications (time-stop, critical events, etc.).
+# If not configured, the bot sends to "me" (the user's own Saved Messages).
+# Accepts a numeric ID (-100xxxx for channels) or "me".
 NOTIFY_CHAT_ID = os.getenv("NOTIFY_CHAT_ID", "me")
 
-# Token del bot Telegram que envía notificaciones (bot cangrejo).
-# Si está configurado, notify() usa Bot HTTP API en lugar de client.send_message().
-# Ventaja: un bot sí dispara push notifications en mobile; el cliente Telethon no.
+# Token of the Telegram bot that sends notifications (the crab bot).
+# If configured, notify() uses the Bot HTTP API instead of client.send_message().
+# Advantage: a bot does trigger mobile push notifications; the Telethon client does not.
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")

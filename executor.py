@@ -1,8 +1,10 @@
 """
-Wrapper MT5. Todas las funciones son síncronas.
-El listener las ejecuta en un executor thread para no bloquear el loop async.
+MT5 wrapper. All functions are synchronous.
+The listener runs them in an executor thread to avoid blocking the async loop.
 """
 
+import math
+import os
 import re
 
 import MetaTrader5 as mt5
@@ -11,16 +13,16 @@ import config
 import mt5_errors
 
 
-# ─── Helpers PUROS de Batch D (anomalías executor) ───────────────────────
+# ─── PURE Batch D helpers (executor anomalies) ───────────────────────────
 
 def _slippage_severity(slip_pts: float, deviation_pts: float):
-    """Severidad del slippage entre tick price y res.price del fill.
+    """Severity of slippage between tick price and res.price of the fill.
 
-    > 50% del deviation permitido → warning (fill muy degradado).
-    Mide MAGNITUD (abs), no dirección — el ruido del mercado es lo
-    que importa, no si el slip fue a favor o en contra.
+    > 50% of allowed deviation → warning (heavily degraded fill).
+    Measures MAGNITUDE (abs), not direction — market noise is what
+    matters, not whether the slip was for or against.
 
-    deviation_pts == 0 → None (probable bug de config, no alertar).
+    deviation_pts == 0 → None (likely config bug, do not alert).
     """
     if deviation_pts <= 0:
         return None
@@ -30,16 +32,16 @@ def _slippage_severity(slip_pts: float, deviation_pts: float):
 
 
 def _classify_position_pnls_query(raw):
-    """Clasifica el resultado de mt5.positions_get() para distinguir
-    'sin posiciones' de 'MT5 IPC down'. Crítico: tratar None como []
-    silenciosamente (bug pre-Batch-D) hace que CLOSE_FIRST piense que
-    no hay nada abierto cuando en realidad MT5 no responde.
+    """Classifies the result of mt5.positions_get() to distinguish
+    'no positions' from 'MT5 IPC down'. Critical: silently treating None as []
+    (pre-Batch-D bug) makes CLOSE_FIRST think there is nothing open when
+    in reality MT5 is not responding.
 
-    Devuelve: "ok" | "empty" | "mt5_down".
+    Returns: "ok" | "empty" | "mt5_down".
     """
     if raw is None:
         return "mt5_down"
-    if not raw:                 # [] o () o cualquier iterable vacío
+    if not raw:                 # [] or () or any empty iterable
         return "empty"
     return "ok"
 
@@ -48,7 +50,7 @@ _RX_ORDER_SIG = re.compile(r"^(DCA_)?c([12])_(\d{4,})(?:_[A-Za-z0-9.]+)?")
 
 
 def _sig_id_from_order_comment(comment: str | None) -> Optional[str]:
-    """Extrae el sig_id del comment MT5 usado por el bot."""
+    """Extracts the sig_id from the MT5 comment used by the bot."""
     if not comment:
         return None
     m = _RX_ORDER_SIG.match(comment)
@@ -58,7 +60,7 @@ def _sig_id_from_order_comment(comment: str | None) -> Optional[str]:
 
 
 def _emit_event(sig_id: Optional[str], ev: str, **ctx):
-    """Wrapper defensivo: el executor nunca debe fallar por logging."""
+    """Defensive wrapper: the executor must never fail because of logging."""
     if not sig_id:
         return
     try:
@@ -69,7 +71,7 @@ def _emit_event(sig_id: Optional[str], ev: str, **ctx):
 
 
 def _result_ctx(res) -> dict:
-    """Campos serializables del MqlTradeResult para el journal forense."""
+    """Serializable MqlTradeResult fields for the forensic journal."""
     if res is None:
         return {"retcode": None}
     return {
@@ -87,8 +89,8 @@ def _result_ctx(res) -> dict:
 
 def _emit_anomaly(sig_id: str, category: str, severity: str,
                   detail: str, **ctx):
-    """Wrapper defensivo: never-raise. journal.anomaly puede no estar
-    disponible en tests; el executor NO debe romper por eso."""
+    """Defensive wrapper: never-raise. journal.anomaly may not be
+    available in tests; the executor must NOT break because of that."""
     try:
         import journal as _j_exe
         _j_exe.anomaly(sig_id, category, severity, detail, **ctx)
@@ -98,20 +100,32 @@ def _emit_anomaly(sig_id: str, category: str, severity: str,
 
 def init() -> bool:
     if not mt5.initialize():
-        print(f"[MT5] initialize() falló: {mt5.last_error()}")
+        print(f"[MT5] initialize() failed: {mt5.last_error()}")
         return False
-    if not mt5.login(config.MT5_LOGIN, password=config.MT5_PASSWORD, server=config.MT5_SERVER):
-        print(f"[MT5] login() falló: {mt5.last_error()}")
-        return False
-    # Asegura que el símbolo esté en Market Watch. Sin esto, symbol_info_tick()
-    # devuelve None aunque el símbolo exista en el broker. Causa real del crash
-    # "No se puede obtener precio de XAUUSD" tras un reinicio del terminal.
+    # By default use the account already logged in in the open terminal. Calling
+    # mt5.login() to switch servers hangs with this broker/build; manual login
+    # in the terminal is reliable. Set MT5_SKIP_LOGIN=0 to restore the old path.
+    if os.getenv("MT5_SKIP_LOGIN", "1") == "1":
+        info = mt5.account_info()
+        if not info or info.login != config.MT5_LOGIN:
+            have = info.login if info else "none"
+            print(f"[MT5] Expected login {config.MT5_LOGIN}, terminal has {have}. "
+                  f"Log in to MT5 manually before starting the bot.")
+            return False
+        print(f"[MT5] Using already connected account: {info.login} {info.server}")
+    else:
+        if not mt5.login(config.MT5_LOGIN, password=config.MT5_PASSWORD, server=config.MT5_SERVER):
+            print(f"[MT5] login() failed: {mt5.last_error()}")
+            return False
+    # Ensure the symbol is in Market Watch. Without this, symbol_info_tick()
+    # returns None even if the symbol exists at the broker. Real cause of the crash
+    # "Cannot get price for XAUUSD" after a terminal restart.
     if not mt5.symbol_select(config.MT5_SYMBOL, True):
-        print(f"[MT5] No se pudo añadir {config.MT5_SYMBOL} a Market Watch: {mt5.last_error()}")
+        print(f"[MT5] Could not add {config.MT5_SYMBOL} to Market Watch: {mt5.last_error()}")
         return False
     info = mt5.account_info()
-    print(f"[MT5] Conectado: {info.name} | Balance: {info.balance} {info.currency}")
-    print(f"[MT5] {config.MT5_SYMBOL} añadido a Market Watch")
+    print(f"[MT5] Connected: {info.name} | Balance: {info.balance} {info.currency}")
+    print(f"[MT5] {config.MT5_SYMBOL} added to Market Watch")
     return True
 
 
@@ -119,32 +133,31 @@ def shutdown():
     mt5.shutdown()
 
 
-# ─── Precios ──────────────────────────────────────────────────────────────────
+# ─── Prices ───────────────────────────────────────────────────────────────────
 
 def current_tick() -> dict:
-    """Devuelve el tick actual de XAUUSD: {bid, ask, mid}.
-    Útil para helpers de simulación o monitoring sin enviar orden.
+    """Returns the current XAUUSD tick: {bid, ask, mid}.
+    Useful for simulation or monitoring helpers without sending an order.
     """
     tick = mt5.symbol_info_tick(config.MT5_SYMBOL)
     if tick is None:
         mt5.symbol_select(config.MT5_SYMBOL, True)
         tick = mt5.symbol_info_tick(config.MT5_SYMBOL)
         if tick is None:
-            raise RuntimeError(f"No se puede obtener precio de {config.MT5_SYMBOL}")
+            raise RuntimeError(f"Cannot get price for {config.MT5_SYMBOL}")
     return {"bid": tick.bid, "ask": tick.ask, "mid": (tick.bid + tick.ask) / 2}
 
 
 def current_tick_safe() -> Optional[dict]:
-    """Como current_tick pero NUNCA lanza excepción.
+    """Like current_tick but NEVER raises an exception.
 
-    Devuelve dict {bid, ask, mid, spread} o None si MT5 no responde.
-    Usado en logging enriquecido (no critical path) — preferimos no romper
-    el flujo del bot por un fallo de tick.
+    Returns dict {bid, ask, mid, spread} or None if MT5 does not respond.
+    Used in enriched logging (non-critical path) — we prefer not to break
+    the bot flow due to a tick failure.
 
-    Batch D: el except no logueaba nada (NI siquiera print). Si MT5 estaba
-    en estado raro perdiamos toda info. Ahora print del tipo+msg para
-    diagnostico, pero sin anomaly (es non-critical path, llama el monitor
-    de mt5 si MT5 esta down).
+    Batch D: the except logged nothing (not even print). If MT5 was in a
+    weird state we lost all info. Now prints type+msg for diagnosis, but
+    no anomaly (it is a non-critical path; mt5 monitor handles MT5 down).
     """
     try:
         tick = mt5.symbol_info_tick(config.MT5_SYMBOL)
@@ -157,33 +170,155 @@ def current_tick_safe() -> Optional[dict]:
             "spread": round(tick.ask - tick.bid, 2),
         }
     except Exception as e:
-        print(f"[MT5] current_tick_safe excepcion: {type(e).__name__}: {e}")
+        print(f"[MT5] current_tick_safe exception: {type(e).__name__}: {e}")
         return None
 
 
+# ─── Risk-based position sizing (AI / PipCommander mode) ──────────────────────
+
+def _to_profit_currency(amount: float, from_currency: str) -> float:
+    """Convert an account-currency amount into the symbol's profit currency.
+
+    This account uses USC (US cents): USDUSC quotes 100, so 674.72 USC is
+    $6.7472. Without this conversion a 1% risk would be 100x too large.
+    """
+    sym = mt5.symbol_info(config.MT5_SYMBOL)
+    target = getattr(sym, "currency_profit", "USD") if sym else "USD"
+    if not from_currency or from_currency == target:
+        return amount
+    tick = mt5.symbol_info_tick(f"{target}{from_currency}")
+    if tick and tick.bid and tick.bid > 0:
+        return amount / tick.bid
+    tick = mt5.symbol_info_tick(f"{from_currency}{target}")
+    if tick and tick.ask and tick.ask > 0:
+        return amount * tick.ask
+    # Unknown cross: stay conservative and assume 1:1.
+    return amount
+
+
+def risk_amount(percent: float) -> float:
+    """Cash risk for `percent` of account equity, in profit currency."""
+    acc = mt5.account_info()
+    if not acc:
+        return 0.0
+    return _to_profit_currency(acc.equity * percent / 100.0, acc.currency)
+
+
+def open_risk_used() -> float:
+    """Risk already used by our stacked AI positions, in profit currency.
+
+    Positions without an SL are measured with the configured fallback
+    distance, which is the same distance used to size them at entry.
+    """
+    sym = mt5.symbol_info(config.MT5_SYMBOL)
+    if not sym:
+        return 0.0
+    contract = sym.trade_contract_size or 1.0
+    used = 0.0
+    for p in (mt5.positions_get(symbol=config.MT5_SYMBOL) or []):
+        if p.magic != config.MT5_MAGIC_CANAL1:
+            continue
+        distance = abs(p.price_open - p.sl) if p.sl else config.AI_FALLBACK_SL_DISTANCE
+        if distance <= 0:
+            distance = config.AI_FALLBACK_SL_DISTANCE
+        used += p.volume * contract * distance
+    return used
+
+
+def risk_sizing_info(direction: str, adding: bool = False,
+                     sl_price=None) -> dict:
+    """Compute lot size from risk percentage. Never raises.
+
+    Single trade: RISK_PERCENT. An ADD uses the same per-trade risk but is
+    capped by MAX_RISK_PERCENT minus the risk already used by the stack.
+    """
+    info = {"ok": False, "lot": None, "reason": None}
+    try:
+        acc = mt5.account_info()
+        sym = mt5.symbol_info(config.MT5_SYMBOL)
+        tick = mt5.symbol_info_tick(config.MT5_SYMBOL)
+        if not acc or not sym or not tick:
+            info["reason"] = "no account/symbol/tick"
+            return info
+
+        budget = risk_amount(config.RISK_PERCENT)
+        used = open_risk_used()
+        cap = 0.0
+        if adding:
+            cap = risk_amount(config.MAX_RISK_PERCENT) - used
+            budget = min(budget, cap)
+        info.update({
+            "equity": acc.equity, "currency": acc.currency,
+            "risk_percent": config.RISK_PERCENT,
+            "max_risk_percent": config.MAX_RISK_PERCENT,
+            "budget": budget, "used": used, "cap": cap,
+        })
+        if budget <= 0:
+            info["reason"] = "risk budget exhausted"
+            return info
+
+        contract = sym.trade_contract_size or 1.0
+        entry = tick.ask if direction == "BUY" else tick.bid
+        distance = abs(entry - sl_price) if sl_price else config.AI_FALLBACK_SL_DISTANCE
+        if distance <= 0:
+            distance = config.AI_FALLBACK_SL_DISTANCE
+        info["distance"] = distance
+
+        step = sym.volume_step or 0.01
+        min_vol = sym.volume_min or step
+        max_vol = sym.volume_max or 100.0
+
+        lot = budget / (distance * contract)
+        order_type = mt5.ORDER_TYPE_BUY if direction == "BUY" else mt5.ORDER_TYPE_SELL
+        margin_one = mt5.order_calc_margin(order_type, config.MT5_SYMBOL, 1.0, entry)
+        if margin_one and margin_one > 0:
+            max_by_margin = (acc.margin_free * 0.9) / margin_one
+            lot = min(lot, max_by_margin)
+        lot = min(lot, max_vol)
+        # Always round DOWN: never exceed the risk the user agreed to.
+        lot = round(math.floor(lot / step + 1e-9) * step, 8)
+        if lot < min_vol:
+            info["reason"] = "lot below broker minimum"
+            return info
+        info.update({"ok": True, "lot": lot, "entry": entry})
+        print(f"[Risk] equity={acc.equity} {acc.currency} "
+              f"risk={config.RISK_PERCENT}% budget={budget:.4f} "
+              f"used={used:.4f} dist={distance} lot={lot}")
+        return info
+    except Exception as e:
+        info["reason"] = f"{type(e).__name__}: {e}"
+        return info
+
+
+def lot_for_risk(direction: str, adding: bool = False,
+                 sl_price=None) -> Optional[float]:
+    """Convenience wrapper: just the lot, or None when no budget exists."""
+    return risk_sizing_info(direction, adding, sl_price).get("lot")
+
+
 def _send_safe(req: dict, label: str):
-    """mt5.order_send con guard de None.
+    """mt5.order_send with a None guard.
 
-    mt5.order_send puede devolver None en escenarios de desconexion / IPC
-    error con el terminal MT5. Sin este guard, los callers que hacen
-    `res.retcode` directamente crashean con AttributeError y la operacion
-    queda en estado indefinido (visto en place_limit antes del fix C2).
+    mt5.order_send can return None in disconnection / IPC error
+    scenarios with the MT5 terminal. Without this guard, callers doing
+    `res.retcode` directly crash with AttributeError and the operation
+    is left in an undefined state (seen in place_limit before fix C2).
 
-    Devuelve el res original o None. Caller debe verificar y devolver
-    un retcode TRANSIENT (e.g. 10018 MARKET_CLOSED) para que pending_actions
-    reintente, en lugar de crashear.
+    Returns the original res or None. Caller must check and return
+    a TRANSIENT retcode (e.g. 10018 MARKET_CLOSED) so pending_actions
+    retries, instead of crashing.
 
-    Batch D: cuando order_send devuelve None emitimos anomaly critical
-    para que la falla quede registrada en el ledger (antes solo print).
+    Batch D: when order_send returns None we emit a critical anomaly
+    so the failure is recorded in the ledger (previously only print).
     """
     res = mt5.order_send(req)
     if res is None:
         last_err = mt5.last_error()
-        print(f"[MT5] {label}: order_send devolvio None — "
+        print(f"[MT5] {label}: order_send returned None — "
               f"last_error={last_err}")
         _emit_anomaly("bot", "mt5", "critical",
-                      f"mt5.order_send devolvio None ({label}) — IPC con "
-                      f"terminal MT5 fallo, operacion en estado indefinido",
+                      f"mt5.order_send returned None ({label}) — IPC with "
+                      f"MT5 terminal failed, operation in undefined state",
                       label=label, last_error=str(last_err),
                       action=req.get("action"), symbol=req.get("symbol"))
     return res
@@ -192,27 +327,27 @@ def _send_safe(req: dict, label: str):
 def _ask_bid(direction: str) -> float:
     tick = mt5.symbol_info_tick(config.MT5_SYMBOL)
     if tick is None:
-        # Defensivo: si MT5 perdió la suscripción del símbolo (puede pasar tras
-        # reconexión del terminal o weekend rollover), reintentamos una vez
-        # tras volver a añadirlo a Market Watch. Si vuelve a fallar, es real.
+        # Defensive: if MT5 lost the symbol subscription (can happen after
+        # terminal reconnection or weekend rollover), retry once
+        # after adding it back to Market Watch. If it fails again, it's real.
         mt5.symbol_select(config.MT5_SYMBOL, True)
         tick = mt5.symbol_info_tick(config.MT5_SYMBOL)
         if tick is None:
-            raise RuntimeError(f"No se puede obtener precio de {config.MT5_SYMBOL} (last_error={mt5.last_error()})")
+            raise RuntimeError(f"Cannot get price for {config.MT5_SYMBOL} (last_error={mt5.last_error()})")
     return tick.ask if direction == "BUY" else tick.bid
 
 
-# ─── Abrir órdenes ────────────────────────────────────────────────────────────
+# ─── Open orders ──────────────────────────────────────────────────────────────
 
 def open_market(direction: str, lot: float,
                 sl: Optional[float] = None,
                 tp: Optional[float] = None,
                 comment: str = "",
                 magic: Optional[int] = None) -> Optional[int]:
-    """Abre una posición a mercado y devuelve el ticket.
+    """Opens a market position and returns the ticket.
 
-    Para obtener también el precio de fill real (incluyendo slippage), usar
-    open_market_with_fill() — ahorra una segunda llamada MT5 a entry_price().
+    To also get the real fill price (including slippage), use
+    open_market_with_fill() — saves a second MT5 call to entry_price().
     """
     result = open_market_with_fill(direction, lot, sl, tp, comment, magic)
     return result[0] if result else None
@@ -224,26 +359,26 @@ def open_market_with_fill(direction: str, lot: float,
                           comment: str = "",
                           magic: Optional[int] = None
                           ) -> Optional[tuple[int, float]]:
-    """Como open_market pero devuelve (ticket, fill_price) en una sola llamada.
+    """Like open_market but returns (ticket, fill_price) in a single call.
 
-    mt5.order_send() ya devuelve `res.price` con el precio real de fill
-    (incluyendo cualquier slippage). Antes lo descartábamos y llamábamos
-    entry_price(ticket) por separado, gastando un round-trip extra a MT5
-    (~5ms). Esta versión lo aprovecha.
+    mt5.order_send() already returns `res.price` with the real fill price
+    (including any slippage). Before we discarded it and called
+    entry_price(ticket) separately, spending an extra round-trip to MT5
+    (~5ms). This version takes advantage of it.
     """
     order_type = mt5.ORDER_TYPE_BUY if direction == "BUY" else mt5.ORDER_TYPE_SELL
-    # _ask_bid puede lanzar RuntimeError si MT5 esta desconectado. Sin
-    # try/except, la excepcion sube hasta el handler de Telethon y la senal
-    # se pierde sin journal de fallo. Mejor: log + return None, el caller
-    # en listener vera el None y registrara market_fill_failed.
+    # _ask_bid can raise RuntimeError if MT5 is disconnected. Without
+    # try/except, the exception bubbles up to the Telethon handler and the signal
+    # is lost without a failure journal entry. Better: log + return None, the caller
+    # in listener will see the None and record market_fill_failed.
     try:
         price = _ask_bid(direction)
     except RuntimeError as e:
-        print(f"[MT5] open_market: no pude leer tick ({e}) -> abort")
+        print(f"[MT5] open_market: could not read tick ({e}) -> abort")
         return None
 
-    # Si el SL queda dentro del stops_level del broker, lo ajustamos al mínimo legal
-    # para que la orden no sea rechazada con "invalid stops".
+    # If SL falls within the broker's stops_level, adjust it to the legal minimum
+    # so the order is not rejected with "invalid stops".
     sl = safe_sl(direction, sl)
 
     req = {
@@ -283,25 +418,25 @@ def open_market_with_fill(direction: str, lot: float,
     if res is None:
         return None
     if res.retcode != mt5.TRADE_RETCODE_DONE:
-        # Logueamos TODO el response para poder diagnosticar (a veces MT5
-        # devuelve retcodes raros como DONE_PARTIAL, REJECT, etc.).
-        print(f"[MT5] market order fallo: retcode={res.retcode} comment={res.comment!r} "
+        # Log the FULL response for diagnosis (sometimes MT5
+        # returns unusual retcodes like DONE_PARTIAL, REJECT, etc.).
+        print(f"[MT5] market order failed: retcode={res.retcode} comment={res.comment!r} "
               f"deal={res.deal} order={res.order} volume={res.volume} price={res.price} "
               f"bid={res.bid} ask={res.ask}")
-        # Batch D: DONE_PARTIAL = 10009 NO existe en MT5 (DONE es 10009).
-        # Pero retcodes 10008 (PLACED) y 10010 (DONE_PARTIAL real) pueden
-        # significar que abrieron volumen parcial y nosotros perdemos la
-        # referencia → posicion huerfana sin nuestro tracking.
-        # Verificamos si hay deal real asociado.
+        # Batch D: DONE_PARTIAL = 10009 does NOT exist in MT5 (DONE is 10009).
+        # But retcodes 10008 (PLACED) and 10010 (real DONE_PARTIAL) can
+        # mean partial volume opened and we lose the
+        # reference → orphan position without our tracking.
+        # Check if there is a real associated deal.
         try:
             if res.order:
                 deals = mt5.history_deals_get(position=res.order)
                 if deals and len(deals) > 0:
                     _emit_anomaly("bot", "fill", "critical",
                                   f"market order non-DONE retcode={res.retcode} "
-                                  f"PERO history_deals tiene {len(deals)} deals — "
-                                  f"posible posicion abierta sin nuestro tracking "
-                                  f"(huerfano potencial ticket={res.order})",
+                                  f"BUT history_deals has {len(deals)} deals — "
+                                  f"possible position open without our tracking "
+                                  f"(potential orphan ticket={res.order})",
                                   retcode=res.retcode,
                                   comment=getattr(res, "comment", None),
                                   order=res.order, volume=res.volume,
@@ -309,21 +444,21 @@ def open_market_with_fill(direction: str, lot: float,
         except Exception:
             pass
         return None
-    # res.price es el fill REAL (puede diferir de price si hubo slippage)
+    # res.price is the REAL fill (may differ from price if there was slippage)
     fill_price = res.price if res.price else price
-    print(f"[MT5] Mercado {direction} {lot} @ {fill_price:.2f} | "
+    print(f"[MT5] Market {direction} {lot} @ {fill_price:.2f} | "
           f"ticket={res.order} deal={res.deal} volume={res.volume} | "
           f"magic={req['magic']} comment={res.comment!r}")
 
-    # Batch D: slippage warning si el fill se aleja mucho del precio leido
-    # cuando armamos la orden. Util para detectar mercados volatiles donde
-    # el bot opera a precios degradados.
+    # Batch D: slippage warning if the fill is far from the price read
+    # when we built the order. Useful to detect volatile markets where
+    # the bot operates at degraded prices.
     if fill_price and price:
         slip = fill_price - price
         sev = _slippage_severity(slip, req.get("deviation", 30))
         if sev:
             _emit_anomaly("bot", "fill", sev,
-                          f"slippage alto en market {direction}: "
+                          f"high slippage on market {direction}: "
                           f"tick={price:.2f} fill={fill_price:.2f} "
                           f"slip={slip:+.2f} (deviation={req.get('deviation')})",
                           tick_price=round(price, 2),
@@ -332,33 +467,33 @@ def open_market_with_fill(direction: str, lot: float,
                           deviation=req.get("deviation"),
                           ticket=res.order, direction=direction)
 
-    # Verificacion best-effort: la posicion debe existir tras el fill.
-    # Si MT5 confirmo DONE pero positions_get no la encuentra, hay algo muy
-    # raro (broker bug, IOC sin fill, posicion cerrada en mismo tick por
-    # alguna regla del broker, etc). Logueamos para no perderlo silenciosamente.
-    # (Ticket mismo nombre que order id en MT5: res.order.)
+    # Best-effort verification: the position must exist after fill.
+    # If MT5 confirmed DONE but positions_get cannot find it, something very
+    # odd happened (broker bug, IOC without fill, position closed in the same tick by
+    # some broker rule, etc). Log it so we do not lose it silently.
+    # (Ticket same name as order id in MT5: res.order.)
     try:
         pos = mt5.positions_get(ticket=res.order)
         if not pos:
-            # Quiza esta como deal en el historial sin posicion abierta:
+            # Maybe it exists as a deal in history without an open position:
             deals = mt5.history_deals_get(position=res.order)
             n_deals = len(deals) if deals else 0
-            print(f"[MT5] ⚠ Order DONE pero positions_get(ticket={res.order}) vacio. "
-                  f"history_deals: {n_deals}. Posible cierre instantaneo o "
-                  f"deal sin posicion (rejected/canceled tras el ack).")
-            # Batch D: phantom fill. Order ack DONE pero la posicion no
-            # existe → bot puede estar perdiendo dinero sin rastro.
+            print(f"[MT5] ⚠ Order DONE but positions_get(ticket={res.order}) empty. "
+                  f"history_deals: {n_deals}. Possible instant close or "
+                  f"deal without position (rejected/canceled after ack).")
+            # Batch D: phantom fill. Order ack DONE but the position does not
+            # exist → bot may be losing money without a trace.
             _emit_anomaly("bot", "fill", "critical",
-                          f"order DONE pero positions_get vacio (phantom fill) — "
+                          f"order DONE but positions_get empty (phantom fill) — "
                           f"ticket={res.order}, deals={n_deals}, "
-                          f"posible cierre instantaneo o reject post-ack",
+                          f"possible instant close or post-ack reject",
                           ticket=res.order, n_deals=n_deals,
                           direction=direction, lot=lot,
                           fill_price=round(fill_price, 2))
     except Exception as e:
-        print(f"[MT5] verificacion post-fill fallo: {e}")
+        print(f"[MT5] post-fill verification failed: {e}")
         _emit_anomaly("bot", "mt5", "warning",
-                      f"verificacion post-fill crasheo: {type(e).__name__}: "
+                      f"post-fill verification crashed: {type(e).__name__}: "
                       f"{str(e)[:200]}",
                       ticket=res.order, exc_type=type(e).__name__)
 
@@ -409,32 +544,32 @@ def place_limit(direction: str, price: float, lot: float,
     if res is None:
         return None
     if res.retcode != mt5.TRADE_RETCODE_DONE:
-        print(f"[MT5] limit order fallo @ {price}: retcode={res.retcode} "
+        print(f"[MT5] limit order failed @ {price}: retcode={res.retcode} "
               f"comment={res.comment!r}")
         return None
-    print(f"[MT5] Limite {direction} {lot} @ {price:.2f} | ticket={res.order}")
+    print(f"[MT5] Limit {direction} {lot} @ {price:.2f} | ticket={res.order}")
     return res.order
 
 
-# ─── Modificar ────────────────────────────────────────────────────────────────
+# ─── Modify ───────────────────────────────────────────────────────────────────
 
 def _assert_magic(ticket: int, actual_magic: int, expected_magic: Optional[int]) -> bool:
-    """Safety: verifica que la operación pertenece al magic esperado.
-    Evita tocar por error operaciones del otro canal o manuales.
+    """Safety: verifies the operation belongs to the expected magic.
+    Prevents accidentally touching operations from the other channel or manual ones.
 
-    Batch D: magic mismatch es un NEAR-MISS de safety — significa que
-    estuvimos a punto de tocar una posicion ajena (otro canal o manual).
-    Emite anomaly critical para que quede claro en el ledger.
+    Batch D: magic mismatch is a safety NEAR-MISS — it means we were
+    about to touch a foreign position (other channel or manual).
+    Emits a critical anomaly so it is clear in the ledger.
     """
     if expected_magic is None:
         return True
     if actual_magic != expected_magic:
         print(f"[MT5][SAFETY] ticket={ticket} magic mismatch: "
-              f"esperado={expected_magic} real={actual_magic}. ABORT.")
+              f"expected={expected_magic} actual={actual_magic}. ABORT.")
         _emit_anomaly("bot", "mt5", "critical",
-                      f"safety abort: magic mismatch en ticket={ticket} "
-                      f"(esperado={expected_magic}, real={actual_magic}) — "
-                      f"el bot estuvo a punto de tocar una posicion ajena",
+                      f"safety abort: magic mismatch on ticket={ticket} "
+                      f"(expected={expected_magic}, actual={actual_magic}) — "
+                      f"bot was about to touch a foreign position",
                       ticket=ticket, expected_magic=expected_magic,
                       actual_magic=actual_magic)
         return False
@@ -444,9 +579,9 @@ def _assert_magic(ticket: int, actual_magic: int, expected_magic: Optional[int])
 def modify_sltp_rc(ticket: int, new_sl: Optional[float] = None,
                     new_tp: Optional[float] = None,
                     expected_magic: Optional[int] = None) -> int:
-    """Modifica SL y/o TP. Si uno es None, conserva el valor actual.
-    Si expected_magic no es None, verifica que la posición tiene ese magic.
-    Devuelve el retcode MT5 para poder clasificarlo."""
+    """Modifies SL and/or TP. If one is None, keeps the current value.
+    If expected_magic is not None, verifies the position has that magic.
+    Returns the MT5 retcode so it can be classified."""
     pos = mt5.positions_get(ticket=ticket)
     if pos:
         p = pos[0]
@@ -465,7 +600,7 @@ def modify_sltp_rc(ticket: int, new_sl: Optional[float] = None,
             return mt5.TRADE_RETCODE_MARKET_CLOSED  # TRANSIENT -> RETRY
         tag = f"SL={sl_final} TP={tp_final}"
         if res.retcode == mt5.TRADE_RETCODE_DONE:
-            print(f"[MT5] SLTP modificado ticket={ticket} → {tag}")
+            print(f"[MT5] SLTP modified ticket={ticket} → {tag}")
         else:
             print(f"[MT5] modify_sltp ticket={ticket} → {tag}: {res.retcode} — {res.comment}")
         return res.retcode
@@ -489,22 +624,22 @@ def modify_sltp_rc(ticket: int, new_sl: Optional[float] = None,
             return mt5.TRADE_RETCODE_MARKET_CLOSED  # TRANSIENT -> RETRY
         tag = f"SL={sl_final} TP={tp_final}"
         if res.retcode == mt5.TRADE_RETCODE_DONE:
-            print(f"[MT5] SLTP límite modificado ticket={ticket} → {tag}")
+            print(f"[MT5] SLTP limit modified ticket={ticket} → {tag}")
         else:
-            print(f"[MT5] modify_sltp pendiente ticket={ticket}: {res.retcode} — {res.comment}")
+            print(f"[MT5] modify_sltp pending ticket={ticket}: {res.retcode} — {res.comment}")
         return res.retcode
 
-    print(f"[MT5] modify_sltp: ticket {ticket} no encontrado")
+    print(f"[MT5] modify_sltp: ticket {ticket} not found")
     return mt5.TRADE_RETCODE_INVALID
 
 
 def modify_sl_rc(ticket: int, new_sl: float, expected_magic: Optional[int] = None) -> int:
-    """Wrapper: solo SL, conserva TP."""
+    """Wrapper: SL only, keeps TP."""
     return modify_sltp_rc(ticket, new_sl=new_sl, new_tp=None, expected_magic=expected_magic)
 
 
 def modify_tp_rc(ticket: int, new_tp: float, expected_magic: Optional[int] = None) -> int:
-    """Wrapper: solo TP, conserva SL."""
+    """Wrapper: TP only, keeps SL."""
     return modify_sltp_rc(ticket, new_sl=None, new_tp=new_tp, expected_magic=expected_magic)
 
 
@@ -516,12 +651,12 @@ def modify_tp(ticket: int, new_tp: float, expected_magic: Optional[int] = None) 
     return modify_tp_rc(ticket, new_tp, expected_magic) == mt5.TRADE_RETCODE_DONE
 
 
-# ─── Cerrar / cancelar ────────────────────────────────────────────────────────
+# ─── Close / cancel ───────────────────────────────────────────────────────────
 
 def close_position_rc(ticket: int, expected_magic: Optional[int] = None) -> int:
     pos = mt5.positions_get(ticket=ticket)
     if not pos:
-        print(f"[MT5] close_position: ticket {ticket} no encontrado")
+        print(f"[MT5] close_position: ticket {ticket} not found")
         return mt5.TRADE_RETCODE_INVALID
 
     p = pos[0]
@@ -529,20 +664,20 @@ def close_position_rc(ticket: int, expected_magic: Optional[int] = None) -> int:
         return mt5.TRADE_RETCODE_INVALID
     close_dir = "SELL" if p.type == mt5.POSITION_TYPE_BUY else "BUY"
     order_type = mt5.ORDER_TYPE_SELL if p.type == mt5.POSITION_TYPE_BUY else mt5.ORDER_TYPE_BUY
-    # _ask_bid puede lanzar RuntimeError si MT5 perdio el tick (desconexion
-    # o weekend). Sin este try/except, la excepcion sube hasta
-    # pending_actions._try_once, no es retcode -> accion queda colgada.
-    # Devolvemos un retcode TRANSIENT para que la cola reintente cuando
-    # MT5 vuelva a responder.
+    # _ask_bid can raise RuntimeError if MT5 lost the tick (disconnection
+    # or weekend). Without this try/except, the exception bubbles up to
+    # pending_actions._try_once, is not a retcode -> action gets stuck.
+    # We return a TRANSIENT retcode so the queue retries when
+    # MT5 responds again.
     try:
         price = _ask_bid(close_dir)
     except RuntimeError as e:
-        print(f"[MT5] close_position ticket={ticket}: no pude leer tick "
-              f"({e}) -> retorno TRANSIENT para reintento")
+        print(f"[MT5] close_position ticket={ticket}: could not read tick "
+              f"({e}) -> returning TRANSIENT for retry")
         return mt5.TRADE_RETCODE_MARKET_CLOSED
 
-    # Conservamos el magic original de la posición para que el deal de cierre
-    # quede atribuido al mismo canal que la abrió.
+    # Preserve the position's original magic so the close deal
+    # is attributed to the same channel that opened it.
     req = {
         "action":      mt5.TRADE_ACTION_DEAL,
         "symbol":      config.MT5_SYMBOL,
@@ -560,9 +695,9 @@ def close_position_rc(ticket: int, expected_magic: Optional[int] = None) -> int:
     if res is None:
         return mt5.TRADE_RETCODE_MARKET_CLOSED  # TRANSIENT -> RETRY
     if res.retcode == mt5.TRADE_RETCODE_DONE:
-        print(f"[MT5] Posición cerrada ticket={ticket}")
+        print(f"[MT5] Position closed ticket={ticket}")
     else:
-        print(f"[MT5] close_position falló ticket={ticket}: {res.retcode} — {res.comment}")
+        print(f"[MT5] close_position failed ticket={ticket}: {res.retcode} — {res.comment}")
     return res.retcode
 
 
@@ -570,11 +705,69 @@ def close_position(ticket: int, expected_magic: Optional[int] = None) -> bool:
     return close_position_rc(ticket, expected_magic) == mt5.TRADE_RETCODE_DONE
 
 
+def close_position_partial_rc(ticket: int, fraction: float,
+                              expected_magic: Optional[int] = None) -> int:
+    """Close `fraction` of one position, leaving the rest of the stack open.
+
+    PipCommander's "start closing trades" trims a stacked position; only
+    "close all" flattens everything. Volume is rounded DOWN to the broker's
+    step so we never close more than the trader asked for.
+    """
+    pos = mt5.positions_get(ticket=ticket)
+    if not pos:
+        return mt5.TRADE_RETCODE_INVALID
+    p = pos[0]
+    if not _assert_magic(ticket, p.magic, expected_magic):
+        return mt5.TRADE_RETCODE_INVALID
+
+    fraction = max(0.0, min(1.0, float(fraction)))
+    if fraction <= 0:
+        return mt5.TRADE_RETCODE_INVALID
+
+    sym = mt5.symbol_info(p.symbol)
+    step = (sym.volume_step if sym else 0.01) or 0.01
+    min_vol = (sym.volume_min if sym else step) or step
+    volume = round(math.floor(p.volume * fraction / step + 1e-9) * step, 8)
+    if volume < min_vol:
+        volume = p.volume if p.volume <= min_vol else min_vol
+    volume = min(volume, p.volume)
+
+    order_type = mt5.ORDER_TYPE_SELL if p.type == mt5.POSITION_TYPE_BUY else mt5.ORDER_TYPE_BUY
+    close_dir = "SELL" if p.type == mt5.POSITION_TYPE_BUY else "BUY"
+    try:
+        price = _ask_bid(close_dir)
+    except RuntimeError:
+        return mt5.TRADE_RETCODE_MARKET_CLOSED  # transient -> caller notifies
+
+    req = {
+        "action":       mt5.TRADE_ACTION_DEAL,
+        "symbol":       p.symbol,
+        "volume":       volume,
+        "type":         order_type,
+        "position":     ticket,
+        "price":        price,
+        "deviation":    30,
+        "magic":        p.magic,
+        "comment":      "ai_partial",
+        "type_time":    mt5.ORDER_TIME_GTC,
+        "type_filling": mt5.ORDER_FILLING_IOC,
+    }
+    res = _send_safe(req, f"close_position_partial ticket={ticket}")
+    if res is None:
+        return mt5.TRADE_RETCODE_MARKET_CLOSED
+    if res.retcode == mt5.TRADE_RETCODE_DONE:
+        print(f"[MT5] Partial close ticket={ticket} vol={volume} "
+              f"({fraction:.0%}) — remaining {round(p.volume - volume, 8)}")
+    else:
+        print(f"[MT5] close_partial failed ticket={ticket}: {res.retcode} — {res.comment}")
+    return res.retcode
+
+
 def cancel_pending_rc(ticket: int, expected_magic: Optional[int] = None) -> int:
     if expected_magic is not None:
         orders = mt5.orders_get(ticket=ticket)
         if not orders:
-            print(f"[MT5] cancel_pending: ticket {ticket} no encontrado")
+            print(f"[MT5] cancel_pending: ticket {ticket} not found")
             return mt5.TRADE_RETCODE_INVALID
         if not _assert_magic(ticket, orders[0].magic, expected_magic):
             return mt5.TRADE_RETCODE_INVALID
@@ -586,9 +779,9 @@ def cancel_pending_rc(ticket: int, expected_magic: Optional[int] = None) -> int:
     if res is None:
         return mt5.TRADE_RETCODE_MARKET_CLOSED  # TRANSIENT -> RETRY
     if res.retcode == mt5.TRADE_RETCODE_DONE:
-        print(f"[MT5] Pendiente cancelado ticket={ticket}")
+        print(f"[MT5] Pending order canceled ticket={ticket}")
     else:
-        print(f"[MT5] cancel_pending falló ticket={ticket}: {res.retcode} — {res.comment}")
+        print(f"[MT5] cancel_pending failed ticket={ticket}: {res.retcode} — {res.comment}")
     return res.retcode
 
 
@@ -596,29 +789,29 @@ def cancel_pending(ticket: int, expected_magic: Optional[int] = None) -> bool:
     return cancel_pending_rc(ticket, expected_magic) == mt5.TRADE_RETCODE_DONE
 
 
-# ─── Apertura con ajuste de SL ilegal ─────────────────────────────────────────
+# ─── Open with illegal SL adjustment ──────────────────────────────────────────
 
 def safe_sl(direction: str, desired_sl: Optional[float]) -> Optional[float]:
-    """Ajusta SL al mínimo legal del broker. None si no hay tick.
+    """Adjusts SL to the broker's legal minimum. None if there is no tick.
 
-    Batch D: si desired_sl ESTABA seteado pero adjust_sl_to_legal devuelve
-    None (broker no responde tick), DEVOLVEMOS None y el caller dropea
-    el SL del request → la posicion se abre SIN STOP LOSS. Emite anomaly
-    critical en ese caso para que la apertura sin proteccion quede
-    registrada.
+    Batch D: if desired_sl WAS set but adjust_sl_to_legal returns
+    None (broker does not return tick), WE RETURN None and the caller drops
+    the SL from the request → the position opens WITHOUT STOP LOSS. Emits a
+    critical anomaly in that case so the unprotected open is
+    recorded.
     """
     if desired_sl is None:
         return None
     adjusted = mt5_errors.adjust_sl_to_legal(direction, desired_sl)
     if adjusted is None:
         _emit_anomaly("bot", "naked", "critical",
-                      f"safe_sl(adjusted=None) — broker no devolvio tick "
-                      f"para ajustar SL={desired_sl}. La posicion se va a "
-                      f"abrir SIN STOP LOSS",
+                      f"safe_sl(adjusted=None) — broker did not return tick "
+                      f"to adjust SL={desired_sl}. The position will "
+                      f"open WITHOUT STOP LOSS",
                       desired_sl=desired_sl, direction=direction)
         return None
     if abs(adjusted - desired_sl) > 0.001:
-        print(f"[MT5] SL {desired_sl} ajustado a {adjusted:.2f} (stops_level del broker)")
+        print(f"[MT5] SL {desired_sl} adjusted to {adjusted:.2f} (broker stops_level)")
     return adjusted
 
 
@@ -628,25 +821,25 @@ def entry_price(ticket: int) -> Optional[float]:
 
 
 def position_pnls(tickets: list[int]) -> list[tuple[int, float]]:
-    """Devuelve [(ticket, floating_pnl), ...] para los tickets que SIGUEN abiertos.
+    """Returns [(ticket, floating_pnl), ...] for tickets that are STILL open.
 
-    Hace 1 sola llamada a MT5 (positions_get sin filtro) y filtra en Python,
-    evitando N round-trips cuando hay varios tickets que consultar. Usado por
-    CLOSE_FIRST contextual (ordenar por P&L para cerrar la mitad peor).
+    Makes 1 single MT5 call (positions_get without filter) and filters in Python,
+    avoiding N round-trips when there are several tickets to query. Used by
+    contextual CLOSE_FIRST (sort by P&L to close the worst half).
 
-    Batch D: distinguir None (MT5 IPC FAILURE) de [] (sin posiciones). Antes
-    ambos devolvian [], y CLOSE_FIRST asumia "nada abierto" cuando en
-    realidad MT5 no respondia → decisiones de gestion sobre datos vacios.
+    Batch D: distinguish None (MT5 IPC FAILURE) from [] (no positions). Before
+    both returned [], and CLOSE_FIRST assumed "nothing open" when in
+    reality MT5 was not responding → management decisions on empty data.
     """
     if not tickets:
         return []
-    all_open = mt5.positions_get()  # 1 IPC al terminal, devuelve TODAS las posiciones
+    all_open = mt5.positions_get()  # 1 IPC to terminal, returns ALL positions
     classification = _classify_position_pnls_query(all_open)
     if classification == "mt5_down":
         _emit_anomaly("bot", "mt5", "warning",
-                      "mt5.positions_get() devolvio None — IPC con terminal "
-                      "fallo. CLOSE_FIRST/PnL decisions caminaran sobre datos "
-                      "vacios hasta que vuelva.",
+                      "mt5.positions_get() returned None — IPC with terminal "
+                      "failed. CLOSE_FIRST/PnL decisions will walk over empty "
+                      "data until it comes back.",
                       tickets_querid=tickets[:10],
                       n_tickets=len(tickets))
         return []
@@ -656,30 +849,30 @@ def position_pnls(tickets: list[int]) -> list[tuple[int, float]]:
     return [(p.ticket, p.profit) for p in all_open if p.ticket in wanted]
 
 
-# ─── Resync de posiciones huérfanas (on startup) ──────────────────────────────
+# ─── Orphan position resync (on startup) ──────────────────────────────────────
 
 import re as _re_resync
 
-# Regex para parsear comentarios de posiciones del bot:
-#   "c1_19236"               → market canal 1, signal 19236
-#   "c2_12015"               → market canal 2, signal 12015
-#   "c2_12015_rescue"        → rescue market canal 2 signal 12015
-#   "c2_12015_B"             → Market B del doble market (commit 2026-05-14)
-#   "c2_12015_B1".."_B4"     → legs extra del modo scale_out (2026-05-17)
-#   "DCA_c1_19236_4593.5"    → DCA nuevo (con signal_id) — formato actual
-#   "DCA_4593.5"             → DCA viejo (sin signal_id) — backward compat
-# _RX_MARKET acepta sufijo _rescue o _B/_BN. Sin _B el resync ignoraba el
-# Market B del doble market (canal2_12497 perdio +$6.05); _BN cubre las
-# legs del modo scale_out (una posicion market por TP).
+# Regex to parse bot position comments:
+#   "c1_19236"               → market channel 1, signal 19236
+#   "c2_12015"               → market channel 2, signal 12015
+#   "c2_12015_rescue"        → rescue market channel 2 signal 12015
+#   "c2_12015_B"             → Market B of double market (commit 2026-05-14)
+#   "c2_12015_B1".."_B4"     → extra legs of scale_out mode (2026-05-17)
+#   "DCA_c1_19236_4593.5"    → new DCA (with signal_id) — current format
+#   "DCA_4593.5"             → old DCA (without signal_id) — backward compat
+# _RX_MARKET accepts suffix _rescue or _B/_BN. Without _B resync ignored
+# Market B of double market (canal2_12497 lost +$6.05); _BN covers
+# scale_out mode legs (one market position per TP).
 _RX_MARKET = _re_resync.compile(r"^c([12])_(\d+)(?:_rescue|_B\d*)?$")
 _RX_DCA_NEW = _re_resync.compile(r"^DCA_c([12])_(\d+)_")
 _RX_DCA_OLD = _re_resync.compile(r"^DCA_[\d.]+$")
 
 
 def _parse_signal_id_from_comment(comment: str) -> Optional[tuple[str, int]]:
-    """Parsea el comment de una posición y devuelve (channel, message_id)
-    si reconoce el formato. None si no es una posición del bot o si es
-    un DCA viejo sin signal_id (esos se agrupan por proximidad temporal).
+    """Parses a position comment and returns (channel, message_id)
+    if it recognizes the format. None if it is not a bot position or if it is
+    an old DCA without signal_id (those are grouped by temporal proximity).
     """
     if not comment:
         return None
@@ -693,19 +886,19 @@ def _parse_signal_id_from_comment(comment: str) -> Optional[tuple[str, int]]:
 
 
 def list_open_positions_grouped() -> dict[str, dict]:
-    """Devuelve dict {signal_id: {market_ticket, market_price, market_sl,
+    """Returns dict {signal_id: {market_ticket, market_price, market_sl,
     market_tp, dca_tickets, direction, magic, channel, message_id}}.
 
-    Para resync on startup: encuentra TODAS las posiciones abiertas con
-    nuestros magic numbers, agrupa por signal_id (parseando comments),
-    e identifica cuál es el market vs los DCAs.
+    For resync on startup: finds ALL open positions with
+    our magic numbers, groups by signal_id (parsing comments),
+    and identifies which is the market vs DCAs.
 
-    DCAs viejos (comment "DCA_X" sin signal_id) se asocian al market más
-    cercano en tiempo de apertura (mismo magic, abierto antes que el DCA).
+    Old DCAs (comment "DCA_X" without signal_id) are associated with the market
+    closest in open time (same magic, opened before the DCA).
 
-    Solo devuelve grupos que tengan al menos 1 market position. Los DCAs
-    huérfanos sin market identificable se ignoran (no podemos saber a qué
-    señal pertenecen).
+    Only returns groups that have at least 1 market position. Orphan DCAs
+    without an identifiable market are ignored (we cannot know which
+    signal they belong to).
     """
     positions = mt5.positions_get()
     if not positions:
@@ -716,14 +909,14 @@ def list_open_positions_grouped() -> dict[str, dict]:
     if not our_positions:
         return {}
 
-    # Step 1: identificar markets (con signal_id en comment)
+    # Step 1: identify markets (with signal_id in comment)
     groups: dict[str, dict] = {}
-    dcas_old_format = []  # DCAs sin signal_id, asociar después
+    dcas_old_format = []  # DCAs without signal_id, associate later
 
     for p in our_positions:
         parsed = _parse_signal_id_from_comment(p.comment)
         if parsed is None and _RX_DCA_OLD.match(p.comment or ""):
-            # DCA formato viejo — asociar después por tiempo
+            # Old format DCA — associate later by time
             dcas_old_format.append(p)
             continue
         if parsed is None:
@@ -732,7 +925,7 @@ def list_open_positions_grouped() -> dict[str, dict]:
         sig_id = f"{channel}_{message_id}"
 
         comment = p.comment or ""
-        # _B (doble market) o _B1.._B4 (legs del scale_out) → posicion extra
+        # _B (double market) or _B1.._B4 (scale_out legs) → extra position
         is_market_b = bool(_re_resync.search(r"_B\d*$", comment))
         is_rescue = "_rescue" in comment
         is_market = (bool(_RX_MARKET.match(comment))
@@ -750,7 +943,7 @@ def list_open_positions_grouped() -> dict[str, dict]:
                 "market_sl": None,
                 "market_tp": None,
                 "market_open_time": None,  # epoch UTC (MT5 position.time)
-                "extra_market_tickets": [],   # Market B del doble market
+                "extra_market_tickets": [],   # Market B of double market
                 "dca_tickets": [],
             }
 
@@ -759,30 +952,30 @@ def list_open_positions_grouped() -> dict[str, dict]:
             groups[sig_id]["market_price"] = p.price_open
             groups[sig_id]["market_sl"] = p.sl if p.sl > 0 else None
             groups[sig_id]["market_tp"] = p.tp if p.tp > 0 else None
-            # p.time es el epoch UTC de apertura de la posición en MT5.
-            # Lo necesitamos para reconstruir signal.timestamp tras un restart
-            # y que el time-stop dispare al cabo del tiempo correcto.
+            # p.time is the UTC epoch of the position open time in MT5.
+            # We need it to reconstruct signal.timestamp after a restart
+            # so the time-stop fires after the correct elapsed time.
             groups[sig_id]["market_open_time"] = int(p.time) if p.time else None
         elif is_market_b:
-            # Market B del doble market — antes se ignoraba (no matcheaba
-            # ningun regex). canal2_12497 perdio +$6.05 por esto.
+            # Market B of double market — previously ignored (did not match
+            # any regex). canal2_12497 lost +$6.05 because of this.
             groups[sig_id]["extra_market_tickets"].append(p.ticket)
         elif is_rescue or is_dca:
             groups[sig_id]["dca_tickets"].append(p.ticket)
 
-    # Step 2: asociar DCAs viejos al market más cercano del mismo magic
-    # abierto antes que el DCA. Heurística simple pero suficiente.
+    # Step 2: associate old DCAs with the closest market of the same magic
+    # opened before the DCA. Simple but sufficient heuristic.
     for dca in dcas_old_format:
         candidate_groups = [
             (sid, g) for sid, g in groups.items()
             if g["magic"] == dca.magic and g["market_ticket"]
-            and g["market_ticket"] < dca.ticket  # market abierto antes (ticket asciendente)
+            and g["market_ticket"] < dca.ticket  # market opened before (ascending ticket)
         ]
         if not candidate_groups:
             continue
-        # El más cercano = mayor market_ticket entre los anteriores al DCA
+        # Closest = highest market_ticket among those before the DCA
         best_sid, best_g = max(candidate_groups, key=lambda x: x[1]["market_ticket"])
         best_g["dca_tickets"].append(dca.ticket)
 
-    # Step 3: filtrar grupos sin market (no podemos reconstruir signal sin él)
+    # Step 3: filter groups without a market (we cannot reconstruct a signal without it)
     return {sid: g for sid, g in groups.items() if g["market_ticket"]}

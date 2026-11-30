@@ -1,4 +1,4 @@
-# Secretos — NUNCA subir
+# Secrets — NEVER commit
 .env
 .env.*
 *.env
@@ -7,7 +7,7 @@
 *.pem
 secrets/
 
-# Telethon session (contiene tokens de auth)
+# Telethon session (contains auth tokens)
 *.session
 *.session*
 *.session-journal
@@ -19,13 +19,13 @@ __pycache__/
 *.pyd
 .Python
 
-# Logs y datos de runtime
+# Logs and runtime data
 logs/
 *.log
 
-# Eventos y journal: gitignored por defecto, EXCEPTO los ficheros canónicos
-# de producción y de test (los queremos en git para análisis post-sesión).
-# El patrón * sigue ignorando duplicados/backups (trade_events_apr27_pasted.jsonl, etc.)
+# Events and journal: ignored by default, EXCEPT the canonical production
+# and test files (we keep those in git for post-session analysis).
+# The * pattern still ignores duplicates/backups (trade_events_apr27_pasted.jsonl, etc.)
 data/trade_events*.jsonl
 data/trade_journal*.csv
 !data/trade_events.jsonl
@@ -33,23 +33,27 @@ data/trade_journal*.csv
 !data/trade_journal.csv
 !data/trade_journal_TEST.csv
 
-# Datos históricos de ticks (grandes, se regeneran con download_xauusd_2026.py)
+# Historical tick data (large, regenerated with download_xauusd_2026.py)
 data/ticks_cache/
 data/xauusd_m1_2026.parquet
 data/canal1_signals_2026.parquet
 data/canal2_signals_2026.parquet
 signals_samples/
 
-# Exports de señales legacy (runtime)
+# Legacy signal exports (runtime)
 signals_detail.csv
 signals_export.csv
 
-# Los archivos de eventos y journal SÍ se trackean (análisis post-sesión)
-# data/trade_events.jsonl        ← trackeado
-# data/trade_events_TEST.jsonl   ← trackeado
-# data/trade_journal.csv         ← trackeado
-# data/trade_journal_TEST.csv    ← trackeado
+# Event and journal files ARE tracked (post-session analysis)
+# data/trade_events.jsonl        ← tracked
+# data/trade_events_TEST.jsonl   ← tracked
+# data/trade_journal.csv         ← tracked
+# data/trade_journal_TEST.csv    ← tracked
 
 # IDE
 .vscode/
 .idea/
+
+# Internal/private documents (not for the public repository)
+analysis/
+docs/superpowers/

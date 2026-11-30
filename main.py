@@ -1,12 +1,12 @@
 """
-Punto de entrada. Arranca MT5 y el listener de Telegram.
+Entry point. Starts MT5 and the Telegram listener.
 
-Uso:
+Usage:
     python main.py
 
-Primera vez (sin sticker IDs de Canal 1):
-    El bot arrancará y cuando llegue un sticker imprimirá el ID en consola.
-    Copia esos IDs al .env y reinicia.
+First run (no Channel 1 sticker IDs yet):
+    The bot will start and print each sticker's ID to the console when one arrives.
+    Copy those IDs into .env and restart.
 """
 
 import asyncio
@@ -16,8 +16,8 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-# Reconfigura stdout/stderr a UTF-8 en Windows para que los acentos y
-# símbolos como -> / 'señal' / emojis no rompan la consola con cp1252.
+# Reconfigure stdout/stderr to UTF-8 on Windows so accented characters and
+# symbols like -> / 'signal' / emojis don't break the cp1252 console.
 if sys.platform == "win32":
     try:
         sys.stdout.reconfigure(encoding="utf-8")
@@ -26,11 +26,11 @@ if sys.platform == "win32":
         sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
         sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding="utf-8", errors="replace")
 
-# ─── Monkey-patch de print() para añadir timestamp a TODA la salida ──────────
-# Sin esto el terminal era una sopa de líneas sin orden temporal, imposible
-# de correlacionar con eventos del journal o con tu Telegram. Ahora cada print
-# del proyecto sale como [HH:MM:SS.mmm] (hora LOCAL del sistema, que coincide
-# con la que ves en tu Telegram). El journal sigue usando UTC por estándar.
+# ─── Monkey-patch print() to add a timestamp to ALL output ──────────────────
+# Without this the terminal was a jumble of lines with no time order, impossible
+# to correlate with journal events or with your Telegram. Now every print in
+# the project comes out as [HH:MM:SS.mmm] (LOCAL system time, matching what you
+# see in Telegram). The journal still uses UTC by convention.
 _original_print = builtins.print
 
 
@@ -52,12 +52,12 @@ def _should_alert_sustained_disconnect(connected: bool,
                                         age_s: float,
                                         already_alerted: bool,
                                         threshold_s: float) -> bool:
-    """Decisión PURA: ¿emitir anomaly de disconnect sostenido?
+    """PURE decision: should we emit a sustained-disconnect anomaly?
 
-    True solo si — está desconectado AHORA, lo estaba también en la
-    última observación (no es una transición recién detectada), llevamos
-    >= threshold_s en este estado, y aún no se alertó para este disconnect.
-    Usado por _telegram_connection_monitor y _mt5_connection_monitor.
+    True only if — disconnected NOW, also disconnected on the previous
+    observation (not a newly detected transition), we've been in this state
+    for >= threshold_s, and no alert has been emitted for this disconnect yet.
+    Used by _telegram_connection_monitor and _mt5_connection_monitor.
     """
     return (connected is False
             and last_state is False
@@ -66,9 +66,9 @@ def _should_alert_sustained_disconnect(connected: bool,
 
 
 async def _heartbeat(interval_sec: int = 300):
-    """Escribe un evento 'heartbeat' cada N segundos al journal.
-    Si el bot se cae en silencio, el log mostrará exactamente cuándo paró."""
-    await asyncio.sleep(interval_sec)   # primer beat tras arrancar
+    """Writes a 'heartbeat' event to the journal every N seconds.
+    If the bot dies silently, the log shows exactly when it stopped."""
+    await asyncio.sleep(interval_sec)   # first beat after startup
     while True:
         from state import state
         open_signals = sum(
@@ -82,26 +82,26 @@ async def _heartbeat(interval_sec: int = 300):
 
 async def _naked_signal_watchdog(check_interval_s: int = 60,
                                   alert_after_s: int = 120):
-    """Vigila senales abiertas sin SL/TP aplicados en el bot.
+    """Watches open signals with no SL/TP applied by the bot.
 
-    Para cada senal con status=open, si han pasado >alert_after_s segundos
-    desde apertura y NO tiene tps NI sl en el estado interno, manda push
-    notification URGENTE al usuario para que aplique manualmente o cierre
-    la posicion en MT5.
+    For each signal with status=open, if more than alert_after_s seconds have
+    passed since entry and it has NO tps and NO sl in internal state, send an
+    URGENT push notification so the user can apply them manually or close the
+    position in MT5.
 
-    Defensa contra escenarios donde el flujo normal fallo:
-      - Texto canal1 nunca llego o no se aplico (sesion 2026-05-07
-        canal1_19484 y canal1_19498 quedaron NAKED y solo nos dimos
-        cuenta al revisar logs al dia siguiente).
-      - Edits canal2 que el bot no proceso por algun edge case.
-      - _handle_canal1_text rechazado por algun motivo no esperado.
+    Defense against scenarios where the normal flow failed:
+      - canal1 text never arrived or wasn't applied (2026-05-07 session,
+        canal1_19484 and canal1_19498 were left NAKED and we only noticed
+        when reviewing logs the next day).
+      - canal2 edits the bot didn't process due to some edge case.
+      - _handle_canal1_text rejected for an unexpected reason.
 
-    Marca cada signal alertada con _naked_alerted=True (atributo dinamico
-    en el dataclass) para no spamear notifies cada minuto.
+    Marks each alerted signal with _naked_alerted=True (a dynamic attribute
+    on the dataclass) so we don't spam notifications every minute.
     """
     from state import state
-    print(f"[Watchdog] naked_signal activo. Check cada {check_interval_s}s, "
-          f"alerta tras {alert_after_s}s sin TPs/SL.")
+    print(f"[Watchdog] naked_signal active. Check every {check_interval_s}s, "
+          f"alert after {alert_after_s}s with no TPs/SL.")
 
     while True:
         try:
@@ -111,67 +111,67 @@ async def _naked_signal_watchdog(check_interval_s: int = 60,
                     continue
                 if sig.tps or sig.sl:
                     continue
-                # Edad desde apertura
+                # Age since entry
                 elapsed = (now - sig.timestamp).total_seconds()
                 if elapsed < alert_after_s:
                     continue
-                # Ya alertada — no spamear
+                # Already alerted — don't spam
                 if getattr(sig, "_naked_alerted", False):
                     continue
 
-                # Notify URGENT
+                # URGENT notify
                 full_sig_id = f"{sig.channel}_{sig.message_id}"
-                print(f"[Watchdog] 🚨 NAKED detectada: {full_sig_id} "
-                      f"({elapsed:.0f}s sin tps/sl)")
+                print(f"[Watchdog] 🚨 NAKED detected: {full_sig_id} "
+                      f"({elapsed:.0f}s with no tps/sl)")
                 journal.event(full_sig_id, "naked_signal_detected",
                               channel=sig.channel,
                               direction=sig.direction,
                               ticket=sig.market_ticket,
                               entry=sig.market_fill_price,
                               elapsed_s=round(elapsed, 1))
-                # Migrado a anomaly() — _notify_critical dispara la alerta
-                # de Telegram automáticamente (T3 del plan). El bloque
-                # manual de notify queda eliminado.
+                # Migrated to anomaly() — _notify_critical triggers the
+                # Telegram alert automatically (plan item T3). The manual
+                # notify block has been removed.
                 journal.anomaly(full_sig_id, "naked", "critical",
-                                f"posicion abierta hace {elapsed/60:.0f} min sin "
-                                f"TPs ni SL aplicados por el bot",
+                                f"position open for {elapsed/60:.0f} min with "
+                                f"no TPs or SL applied by the bot",
                                 channel=sig.channel,
                                 direction=sig.direction,
                                 ticket=sig.market_ticket,
                                 entry=sig.market_fill_price,
                                 elapsed_s=round(elapsed, 1))
 
-                # Marcar para no re-alertar
+                # Mark so we don't re-alert
                 sig._naked_alerted = True
         except Exception as e:
-            print(f"[Watchdog] error iterando signals: {e}")
+            print(f"[Watchdog] error iterating signals: {e}")
 
         await asyncio.sleep(check_interval_s)
 
 
 async def _pending_correction_watchdog(check_interval_s: int = 30,
                                         alert_after_s: int = 60):
-    """Vigila signals con valores incoherentes pendientes de correccion.
+    """Watches signals with inconsistent values pending correction.
 
-    Cuando _update_signal_from_parsed detecta que el canal mando SL/TPs
-    incoherentes con la direccion (typo del trader), marca
-    signal.pending_correction y conserva los valores anteriores. Este
-    watchdog notifica URGENT al usuario si pasan >alert_after_s segundos
-    sin que el canal corrija.
+    When _update_signal_from_parsed detects that the channel sent SL/TPs
+    inconsistent with the direction (a trader typo), it sets
+    signal.pending_correction and keeps the previous values. This watchdog
+    sends an URGENT notification if more than alert_after_s seconds pass
+    without the channel correcting it.
 
-    Casos reales que lo motivan (sesion 2026-05-13):
-      - canal2_12334: SL=4796 para BUY @ 4704 (typo, corregido en 12s)
-      - canal2_12338: range absurdo para SELL (typo, corregido en 43s)
+    Real cases that motivated this (2026-05-13 session):
+      - canal2_12334: SL=4796 for BUY @ 4704 (typo, corrected in 12s)
+      - canal2_12338: absurd range for SELL (typo, corrected in 43s)
 
-    En ambos el canal corrigio rapido, pero si NO corrige, el usuario
-    debe enterarse pronto para decidir manualmente.
+    In both cases the channel corrected quickly, but if it doesn't, the user
+    needs to know soon so they can decide manually.
 
-    Marca pending_correction["notified_urgent"]=True tras notify para
-    no spamear cada 30s.
+    Sets pending_correction["notified_urgent"]=True after notifying so we
+    don't spam every 30s.
     """
     from state import state
-    print(f"[Watchdog] pending_correction activo. Check cada {check_interval_s}s, "
-          f"URGENT tras {alert_after_s}s sin correccion.")
+    print(f"[Watchdog] pending_correction active. Check every {check_interval_s}s, "
+          f"URGENT after {alert_after_s}s with no correction.")
 
     while True:
         try:
@@ -184,7 +184,7 @@ async def _pending_correction_watchdog(check_interval_s: int = 30,
                     continue
                 if pc.get("notified_urgent"):
                     continue
-                # Edad desde que se detecto el typo
+                # Age since the typo was detected
                 try:
                     since = datetime.fromisoformat(pc["since_utc"])
                 except Exception:
@@ -193,9 +193,9 @@ async def _pending_correction_watchdog(check_interval_s: int = 30,
                 if elapsed < alert_after_s:
                     continue
 
-                # Notify URGENT
+                # URGENT notify
                 full_sig_id = f"{sig.channel}_{sig.message_id}"
-                print(f"[Watchdog] 🚨 PENDING CORRECTION sin resolver: {full_sig_id} "
+                print(f"[Watchdog] 🚨 PENDING CORRECTION unresolved: {full_sig_id} "
                       f"({elapsed:.0f}s)")
                 journal.event(full_sig_id, "pending_correction_urgent",
                               channel=sig.channel,
@@ -212,70 +212,70 @@ async def _pending_correction_watchdog(check_interval_s: int = 30,
                 try:
                     from listener import notify
                     received_str = (
-                        f"  TPs recibidos: {pc.get('received_tps')}\n"
+                        f"  TPs received: {pc.get('received_tps')}\n"
                         if pc.get("received_tps") else ""
                     ) + (
-                        f"  SL recibido: {pc.get('received_sl')}\n"
+                        f"  SL received: {pc.get('received_sl')}\n"
                         if pc.get("received_sl") is not None else ""
                     )
                     kept_str = (
-                        f"  TPs en uso: {pc.get('kept_tps')}\n"
+                        f"  TPs in use: {pc.get('kept_tps')}\n"
                         if pc.get("kept_tps") else ""
                     ) + (
-                        f"  SL en uso: {pc.get('kept_sl')}\n"
+                        f"  SL in use: {pc.get('kept_sl')}\n"
                         if pc.get("kept_sl") is not None else ""
                     )
                     await notify(
-                        f"🚨 [URGENT] Pending correction sin resolver — {full_sig_id}\n"
+                        f"🚨 [URGENT] Pending correction unresolved — {full_sig_id}\n"
                         f"\n"
-                        f"Hace {elapsed:.0f}s el canal mando valores incoherentes con\n"
-                        f"la direccion ({sig.direction} entry={sig.market_fill_price}).\n"
-                        f"El bot NO los aplico esperando correccion del canal.\n"
-                        f"La correccion NO ha llegado.\n"
+                        f"{elapsed:.0f}s ago the channel sent values inconsistent with\n"
+                        f"the direction ({sig.direction} entry={sig.market_fill_price}).\n"
+                        f"The bot did NOT apply them, waiting for a channel correction.\n"
+                        f"No correction has arrived.\n"
                         f"\n"
-                        f"Problema: {pc.get('reason')}\n"
+                        f"Problem: {pc.get('reason')}\n"
                         f"\n"
-                        f"Recibido del canal:\n{received_str}\n"
-                        f"En uso por el bot:\n{kept_str}\n"
+                        f"Received from the channel:\n{received_str}\n"
+                        f"In use by the bot:\n{kept_str}\n"
                         f"Ticket: #{sig.market_ticket}\n"
                         f"\n"
-                        f"ACCION: revisa el canal manualmente y aplica/corrige\n"
-                        f"SL/TP en MT5 si procede. La posicion sigue abierta\n"
-                        f"con los valores 'En uso' (predictor o anterior)."
+                        f"ACTION: review the channel manually and apply/correct\n"
+                        f"SL/TP in MT5 if appropriate. The position is still open\n"
+                        f"with the 'In use' values (predictor or previous)."
                     )
                 except Exception as e:
                     print(f"[Watchdog] notify error: {e}")
 
                 pc["notified_urgent"] = True
         except Exception as e:
-            print(f"[Watchdog] pending_correction iterando: {e}")
+            print(f"[Watchdog] pending_correction iteration: {e}")
 
         await asyncio.sleep(check_interval_s)
 
 
 async def _position_reconciler(check_interval_s: int = 60,
                                 stale_alert_h: float = 12.0):
-    """Reconcilia el estado interno del bot con MT5 — CAUSA RAIZ de los
-    trades huerfanos.
+    """Reconciles the bot's internal state with MT5 — ROOT CAUSE of
+    orphan trades.
 
-    Problema: el auto-finalize del dca_monitor solo dispara con n_open==0
-    exacto Y depende de que el monitor de esa senal siga vivo. Si el
-    monitor murio (crash/restart) o un cierre se escapo, la senal queda
-    'open' para siempre en el journal. Caso real canal1_19684: el trader
-    anuncio FULL TARGET, las posiciones cerraron en MT5, pero el journal
-    nunca registro signal_closed (21h+ marcada open).
+    Problem: dca_monitor's auto-finalize only fires on exactly n_open==0
+    AND depends on that signal's monitor still being alive. If the monitor
+    died (crash/restart) or a close slipped through, the signal stays 'open'
+    forever in the journal. Real case canal1_19684: the trader announced
+    FULL TARGET, positions closed in MT5, but the journal never recorded
+    signal_closed (marked open for 21h+).
 
-    Este reconciler es INDEPENDIENTE del monitor individual: cada
-    check_interval_s consulta MT5 directamente. Para cada senal open:
-      - Si tiene tickets registrados pero NINGUNO sigue abierto en MT5
-        (y >90s desde apertura) → la senal cerro → _finalize_signal.
-      - Si lleva >stale_alert_h horas abierta → notify URGENT (backup
-        defensivo por si el arreglo principal tiene algun agujero).
+    This reconciler is INDEPENDENT of the individual monitor: every
+    check_interval_s it queries MT5 directly. For each open signal:
+      - If it has registered tickets but NONE are still open in MT5
+        (and >90s since entry) → the signal closed → _finalize_signal.
+      - If it has been open for >stale_alert_h hours → URGENT notify
+        (defensive backup in case the main fix has a hole).
     """
     import MetaTrader5 as _mt5
     from state import state
-    print(f"[Reconciler] activo. Check cada {check_interval_s}s, "
-          f"alerta stale a {stale_alert_h}h.")
+    print(f"[Reconciler] active. Check every {check_interval_s}s, "
+          f"stale alert at {stale_alert_h}h.")
 
     while True:
         try:
@@ -285,12 +285,12 @@ async def _position_reconciler(check_interval_s: int = 60,
                     continue
                 tickets = list(sig.all_filled_tickets)
                 if not tickets:
-                    continue  # market aun no abierto — nada que reconciliar
+                    continue  # market not open yet — nothing to reconcile
                 age_s = (now - sig.timestamp).total_seconds()
                 if age_s < 90:
-                    continue  # demasiado reciente — dar margen al flujo normal
+                    continue  # too recent — give the normal flow room
 
-                # ¿Cuantos tickets siguen REALMENTE abiertos en MT5?
+                # How many tickets are still REALLY open in MT5?
                 n_open_mt5 = 0
                 for t in tickets:
                     try:
@@ -298,31 +298,31 @@ async def _position_reconciler(check_interval_s: int = 60,
                         if pos:
                             n_open_mt5 += 1
                     except Exception:
-                        n_open_mt5 += 1  # ante duda, asumir abierta (no cerrar)
+                        n_open_mt5 += 1  # when in doubt, assume open (don't close)
 
                 full_sig_id = f"{sig.channel}_{sig.message_id}"
 
                 if n_open_mt5 == 0:
-                    # MT5 cerro todas las posiciones pero el bot no lo registro.
+                    # MT5 closed all positions but the bot didn't record it.
                     print(f"[Reconciler] {full_sig_id}: 0/{len(tickets)} tickets "
-                          f"abiertos en MT5 → finalizar (cierre no detectado)")
+                          f"open in MT5 → finalize (close not detected)")
                     journal.event(full_sig_id, "reconciler_closed_detected",
                                   n_tickets=len(tickets),
                                   age_s=round(age_s, 1))
-                    sig.status = "closed"  # corta el monitor de esa senal
+                    sig.status = "closed"  # stops that signal's monitor
                     try:
                         from listener import _finalize_signal
                         await _finalize_signal(
                             sig, closed_by="RECONCILER",
-                            notes="cierre MT5 detectado por reconciler "
-                                  "(monitor no lo registro)")
+                            notes="MT5 close detected by reconciler "
+                                  "(monitor didn't record it)")
                     except Exception as e:
-                        print(f"[Reconciler] error finalizando {full_sig_id}: {e}")
+                        print(f"[Reconciler] error finalizing {full_sig_id}: {e}")
                 elif age_s > stale_alert_h * 3600:
-                    # Backup: lleva demasiado abierta. Avisar (una vez).
+                    # Backup: open for too long. Notify (once).
                     if not getattr(sig, "_stale_alerted", False):
                         print(f"[Reconciler] 🚨 {full_sig_id} STALE "
-                              f"({age_s/3600:.1f}h abierta, {n_open_mt5} pos)")
+                              f"({age_s/3600:.1f}h open, {n_open_mt5} pos)")
                         journal.event(full_sig_id, "stale_signal_detected",
                                       age_h=round(age_s / 3600, 1),
                                       n_open_mt5=n_open_mt5)
@@ -331,54 +331,54 @@ async def _position_reconciler(check_interval_s: int = 60,
                             await notify(
                                 f"🚨 [URGENT] Trade STALE — {full_sig_id}\n"
                                 f"\n"
-                                f"Lleva {age_s/3600:.1f}h abierta con {n_open_mt5} "
-                                f"posicion(es) aun en MT5.\n"
-                                f"El canal no ha mandado cierre y no se ha\n"
-                                f"tocado TP/SL.\n"
+                                f"Open for {age_s/3600:.1f}h with {n_open_mt5} "
+                                f"position(s) still in MT5.\n"
+                                f"The channel hasn't sent a close and no TP/SL\n"
+                                f"has been touched.\n"
                                 f"\n"
-                                f"ACCION: revisa la posicion en MT5 — puede ser\n"
-                                f"un trade olvidado o un fallo de gestion."
+                                f"ACTION: review the position in MT5 — it may be\n"
+                                f"a forgotten trade or a management failure."
                             )
                         except Exception as e:
                             print(f"[Reconciler] notify error: {e}")
                         sig._stale_alerted = True
         except Exception as e:
-            print(f"[Reconciler] error iterando signals: {e}")
+            print(f"[Reconciler] error iterating signals: {e}")
 
         await asyncio.sleep(check_interval_s)
 
 
 async def _telegram_connection_monitor(interval_sec: int = 5):
-    """Vigila el estado de la conexión de Telethon y loguea cambios.
+    """Monitors Telethon's connection state and logs changes.
 
-    Por qué: cuando Telethon pierde la conexión (network jitter, Telegram
-    time-out, sleep del SO, etc.) los mensajes del canal se acumulan en el
-    servidor. Al reconectar, Telegram entrega TODOS de golpe — y el bot
-    los procesa con `msg.date` antiguo vs `datetime.utcnow()` actual.
-    Resultado: picos de 30-60s en tg→bot delay.
+    Why: when Telethon loses its connection (network jitter, Telegram
+    time-out, OS sleep, etc.) channel messages pile up on the server. On
+    reconnect, Telegram delivers them ALL at once — and the bot processes
+    them with an old `msg.date` vs the current `datetime.utcnow()`.
+    Result: 30-60s spikes in tg→bot delay.
 
-    Visto en sesión 28-abr: 2 señales con ~57s de delay (canal2_11986 y
-    canal2_11989). Sin este monitor era hipótesis; con él será dato.
+    Seen in the Apr 28 session: 2 signals with ~57s delay (canal2_11986 and
+    canal2_11989). Without this monitor it was a hypothesis; with it, data.
 
-    Eventos al journal:
-      • telegram_connection_change : edge-trigger cuando is_connected() cambia
-      • telegram_connection_beat   : cada hora si no hubo cambio (= sigo OK)
+    Journal events:
+      • telegram_connection_change : edge-trigger when is_connected() changes
+      • telegram_connection_beat   : hourly if there was no change (= still OK)
 
-    El intervalo de 5s es suficiente para capturar la mayoría de
-    desconexiones reales y no satura el log (un beat cada 720 ciclos).
+    A 5s interval is enough to catch most real disconnects without flooding
+    the log (one beat every 720 cycles).
     """
     last_state = None
     last_change = datetime.utcnow()
     last_periodic_beat = datetime.utcnow()
     alerted_disconnect = False
-    DISCONNECT_ALERT_THRESHOLD_S = 300   # 5 min — antes era silencio total
-    PERIODIC_BEAT_S = 3600  # cada hora un "sigo en este estado"
+    DISCONNECT_ALERT_THRESHOLD_S = 300   # 5 min — previously silent
+    PERIODIC_BEAT_S = 3600  # hourly "still in this state""
 
     while True:
         try:
             connected = client.is_connected()
         except Exception as e:
-            print(f"[Telegram Monitor] error chequeando is_connected(): {e}")
+            print(f"[Telegram Monitor] error checking is_connected(): {e}")
             await asyncio.sleep(interval_sec)
             continue
 
@@ -387,8 +387,8 @@ async def _telegram_connection_monitor(interval_sec: int = 5):
         if connected != last_state:
             duration_s = ((now - last_change).total_seconds()
                           if last_state is not None else None)
-            label = "CONECTADO" if connected else "DESCONECTADO"
-            extra = f" (estado anterior duró {duration_s:.1f}s)" if duration_s else ""
+            label = "CONNECTED" if connected else "DISCONNECTED"
+            extra = f" (previous state lasted {duration_s:.1f}s)" if duration_s else ""
             print(f"[Telegram Monitor] {label}{extra}")
             journal.event("bot", "telegram_connection_change",
                           connected=connected,
@@ -396,7 +396,7 @@ async def _telegram_connection_monitor(interval_sec: int = 5):
                           previous_state_duration_sec=
                               round(duration_s, 1) if duration_s else None,
                           utc=now.isoformat(timespec="seconds"))
-            # Reset del flag al reconectar → permite alertar la próxima caída
+            # Reset the flag on reconnect → allows alerting the next drop
             if connected:
                 alerted_disconnect = False
             last_state = connected
@@ -411,15 +411,15 @@ async def _telegram_connection_monitor(interval_sec: int = 5):
                           utc=now.isoformat(timespec="seconds"))
             last_periodic_beat = now
 
-        # Detector de disconnect SOSTENIDO (>5min): anomaly crítica para que
-        # la falta de mensajes del canal no pase desapercibida.
+        # SUSTAINED-disconnect detector (>5min): critical anomaly so that
+        # missing channel messages don't go unnoticed.
         age_in_state = (now - last_change).total_seconds()
         if _should_alert_sustained_disconnect(
                 connected, last_state, age_in_state,
                 alerted_disconnect, DISCONNECT_ALERT_THRESHOLD_S):
             journal.anomaly("bot", "channel_msg", "critical",
-                            f"Telegram desconectado >{DISCONNECT_ALERT_THRESHOLD_S//60}min "
-                            f"— señales del canal acumulándose en el servidor",
+                            f"Telegram disconnected >{DISCONNECT_ALERT_THRESHOLD_S//60}min "
+                            f"— channel signals piling up on the server",
                             disconnect_age_s=round(age_in_state, 1))
             alerted_disconnect = True
 
@@ -427,27 +427,27 @@ async def _telegram_connection_monitor(interval_sec: int = 5):
 
 
 async def _mt5_connection_monitor(interval_sec: int = 10):
-    """Vigila la conexión del terminal MT5 igual que su gemelo de Telethon.
+    """Monitors the MT5 terminal connection just like its Telethon twin.
 
-    Antes: la caída de MT5 solo se detectaba cuando fallaba una operación
-    (intentar modify/open). Gap silencioso entre la caída y el primer
-    intento → posiciones potencialmente naked, sin gestión, sin aviso.
+    Before: an MT5 drop was only detected when an operation failed
+    (attempting modify/open). Silent gap between the drop and the first
+    attempt → potentially naked positions, no management, no alert.
 
-    Ahora: poll cada {interval_sec}s a terminal_info().connected, loguea
-    cambios (mt5_connection_change), y emite anomaly crítica si lleva
-    >60s desconectado. Umbral más bajo que Telegram porque MT5 down
-    significa "no se puede ejecutar nada" — mucho más grave.
+    Now: polls terminal_info().connected every {interval_sec}s, logs changes
+    (mt5_connection_change), and emits a critical anomaly if disconnected for
+    >60s. Lower threshold than Telegram because MT5 down means "nothing can
+    be executed" — much more serious.
     """
     import MetaTrader5 as _mt5
     last_state = None
     last_change = datetime.utcnow()
     last_periodic_beat = datetime.utcnow()
     alerted_disconnect = False
-    DISCONNECT_ALERT_THRESHOLD_S = 60   # 1 min — MT5 down es más grave
+    DISCONNECT_ALERT_THRESHOLD_S = 60   # 1 min — MT5 down is more serious
     PERIODIC_BEAT_S = 3600
 
-    print(f"[MT5 Monitor] activo. Check cada {interval_sec}s, alerta "
-          f"tras {DISCONNECT_ALERT_THRESHOLD_S}s desconectado.")
+    print(f"[MT5 Monitor] active. Check every {interval_sec}s, alert after "
+          f"{DISCONNECT_ALERT_THRESHOLD_S}s disconnected.")
 
     while True:
         try:
@@ -463,8 +463,8 @@ async def _mt5_connection_monitor(interval_sec: int = 10):
         if connected != last_state:
             duration_s = ((now - last_change).total_seconds()
                           if last_state is not None else None)
-            label = "CONECTADO" if connected else "DESCONECTADO"
-            extra = f" (estado anterior duró {duration_s:.1f}s)" if duration_s else ""
+            label = "CONNECTED" if connected else "DISCONNECTED"
+            extra = f" (previous state lasted {duration_s:.1f}s)" if duration_s else ""
             print(f"[MT5 Monitor] {label}{extra}")
             journal.event("bot", "mt5_connection_change",
                           connected=connected,
@@ -491,8 +491,8 @@ async def _mt5_connection_monitor(interval_sec: int = 10):
                 connected, last_state, age_in_state,
                 alerted_disconnect, DISCONNECT_ALERT_THRESHOLD_S):
             journal.anomaly("bot", "mt5", "critical",
-                            f"MT5 desconectado >{DISCONNECT_ALERT_THRESHOLD_S}s — "
-                            f"operaciones del bot bloqueadas",
+                            f"MT5 disconnected >{DISCONNECT_ALERT_THRESHOLD_S}s — "
+                            f"bot operations blocked",
                             disconnect_age_s=round(age_in_state, 1))
             alerted_disconnect = True
 
@@ -500,19 +500,19 @@ async def _mt5_connection_monitor(interval_sec: int = 10):
 
 
 def _resync_orphan_positions():
-    """Recupera posiciones huérfanas en MT5 al arrancar el bot.
+    """Recovers orphan positions in MT5 when the bot starts.
 
-    Cuando el bot crashea o se reinicia, el state.py se pierde (in-memory).
-    Pero las posiciones MT5 siguen abiertas con TPs/SL configurados.
+    When the bot crashes or restarts, state.py is lost (in-memory). MT5
+    positions, however, remain open with their TPs/SL configured.
 
-    Esta función:
-      1. Query MT5 por posiciones con nuestros magic numbers
-      2. Las agrupa por signal_id (parsing comments c1_X / c2_X / DCA_cN_X)
-      3. Reconstruye Signal skeleton mínimos en state
-      4. Arranca dca_monitor para cada uno → auto-finalize detecta cierres
+    This function:
+      1. Queries MT5 for positions with our magic numbers
+      2. Groups them by signal_id (parsing comments c1_X / c2_X / DCA_cN_X)
+      3. Rebuilds minimal Signal skeletons in state
+      4. Starts dca_monitor for each → auto-finalize detects closes
 
-    Esto resuelve los ghost signals (señales que quedaban open forever
-    porque el bot reinició entre apertura y cierre por TP/SL en MT5).
+    This fixes ghost signals (signals left open forever because the bot
+    restarted between entry and a TP/SL close in MT5).
     """
     import dca_monitor
     from state import Signal, state
@@ -520,55 +520,55 @@ def _resync_orphan_positions():
     try:
         groups = executor.list_open_positions_grouped()
     except Exception as e:
-        print(f"[Resync] error consultando MT5: {e}")
+        print(f"[Resync] error querying MT5: {e}")
         return
 
     if not groups:
-        print("[Resync] sin posiciones huérfanas en MT5. OK.")
+        print("[Resync] no orphan positions in MT5. OK.")
         return
 
     from datetime import datetime, timezone, timedelta
     import config
 
-    # ── Offset hora servidor MT5 → UTC (fix 2026-05-16) ──────────────────
-    # MT5 position.time viene en hora del SERVIDOR del broker (Vantage =
-    # UTC+2/+3 segun DST), NO en UTC. Antes el resync lo trataba como UTC
-    # directo → el timestamp quedaba +2/+3h en el FUTURO → elapsed negativo
-    # → time-stop roto. Caso real canal2_12497 (15-may): elapsed_min=-177.
-    # Calculamos el offset comparando el tick actual del servidor con UTC.
+    # ── MT5 server time → UTC offset (fix 2026-05-16) ────────────────────
+    # MT5 position.time comes in the broker's SERVER time (Vantage =
+    # UTC+2/+3 depending on DST), NOT UTC. Resync used to treat it as plain
+    # UTC → the timestamp ended up +2/+3h in the FUTURE → negative elapsed
+    # → broken time-stop. Real case canal2_12497 (May 15): elapsed_min=-177.
+    # We compute the offset by comparing the current server tick with UTC.
     server_offset_h = 0
     try:
-        _tick = mt5.symbol_info_tick(config.MT5_SYMBOL)
+        _tick = executor.mt5.symbol_info_tick(config.MT5_SYMBOL)
         if _tick and _tick.time:
             _srv_now = datetime.fromtimestamp(_tick.time, tz=timezone.utc).replace(tzinfo=None)
             server_offset_h = round((_srv_now - datetime.utcnow()).total_seconds() / 3600)
-            print(f"[Resync] offset servidor MT5 detectado: UTC+{server_offset_h}h")
+            print(f"[Resync] MT5 server offset detected: UTC+{server_offset_h}h")
     except Exception as e:
-        print(f"[Resync] no pude calcular offset servidor ({e}), asumo 0")
+        print(f"[Resync] could not calculate server offset ({e}), assuming 0")
 
-    print(f"[Resync] encontradas {len(groups)} señales huérfanas en MT5:")
+    print(f"[Resync] found {len(groups)} orphan signals in MT5:")
     for sig_id, g in groups.items():
-        # Reconstruir timestamp real de apertura desde MT5 (no datetime.utcnow,
-        # que reseteaba el reloj y rompía el time-stop). Sin esto, una posición
-        # abierta hace 2h se quedaba con timestamp=ahora y nunca disparaba el
-        # time-stop a 60min (visto en sesión 2026-05-06, canal2_12161).
-        # El offset servidor se RESTA para obtener UTC real.
+        # Rebuild the real entry timestamp from MT5 (not datetime.utcnow,
+        # which reset the clock and broke the time-stop). Without this, a
+        # position opened 2h ago got timestamp=now and never triggered the
+        # 60min time-stop (seen in the 2026-05-06 session, canal2_12161).
+        # The server offset is SUBTRACTED to obtain real UTC.
         if g.get("market_open_time"):
             opened_at = (datetime.fromtimestamp(
                 g["market_open_time"], tz=timezone.utc
             ).replace(tzinfo=None) - timedelta(hours=server_offset_h))
-            # Sanity: si el timestamp queda en el futuro (offset mal calculado
-            # o reloj raro), fallback a utcnow para no romper el time-stop.
+            # Sanity: if the timestamp ends up in the future (bad offset or
+            # odd clock), fall back to utcnow so the time-stop isn't broken.
             if opened_at > datetime.utcnow():
-                print(f"[Resync] ⚠ {sig_id}: opened_at futuro tras offset "
-                      f"({opened_at}) → fallback a utcnow")
+                print(f"[Resync] ⚠ {sig_id}: opened_at in the future after offset "
+                      f"({opened_at}) → falling back to utcnow")
                 opened_at = datetime.utcnow()
         else:
             opened_at = datetime.utcnow()
 
-        # Re-aplicar defensas según canal: time-stop notify y BE auto.
-        # Sin esto, las posiciones huérfanas quedaban sin time-stop ni BE
-        # tras un restart, expuestas indefinidamente.
+        # Re-apply per-channel defenses: time-stop notify and auto BE.
+        # Without this, orphan positions had no time-stop or BE after a
+        # restart, exposed indefinitely.
         if g["channel"] == "canal2":
             ts_min = config.STRATEGY_C2_TIME_STOP_MIN
             be_idx_cfg = config.STRATEGY_C2_BE_TP_INDEX
@@ -593,13 +593,12 @@ def _resync_orphan_positions():
             time_stop_at=time_stop_at,
             be_at_tp_index=be_at_tp_index,
         )
-        # Reconstruir tp_overrides del Market B (doble market): el Market B
-        # cierra en TP3 (STRATEGY_DOUBLE_MARKET_TP_INDEX). Sin esto, tras el
-        # resync el Market B se quedaba sin override (canal2_12497 lo perdio
-        # entero — fix 2026-05-16).
+        # Rebuild Market B tp_overrides (double market): Market B closes at
+        # TP3 (STRATEGY_DOUBLE_MARKET_TP_INDEX). Without this, after resync
+        # Market B lost its override entirely (canal2_12497 — fix 2026-05-16).
         for tk in extra_markets:
             sig.tp_overrides[tk] = config.STRATEGY_DOUBLE_MARKET_TP_INDEX
-        sig.dca_placed = True  # ya están abiertos, no abrir más
+        sig.dca_placed = True  # already open, don't open more
         sig.status = "open"
         state.add(sig)
         elapsed_min = (datetime.utcnow() - opened_at).total_seconds() / 60
@@ -609,14 +608,14 @@ def _resync_orphan_positions():
               f"opened={opened_at.strftime('%H:%M:%S')} "
               f"({elapsed_min:.0f}min ago) time_stop={time_stop_at} "
               f"be_idx={be_at_tp_index}")
-        # Arranca monitor solo para que auto-finalize detecte cuando MT5 cierre
-        # las posiciones. Sin niveles DCA pendientes (ya están todos abiertos).
+        # Start the monitor only so auto-finalize detects when MT5 closes
+        # the positions. No pending DCA levels (all are already open).
         try:
             dca_monitor.start(sig, [])
         except Exception as e:
-            print(f"  ! error arrancando monitor para {sig_id}: {e}")
+            print(f"  ! error starting monitor for {sig_id}: {e}")
 
-        # Journal: registrar el resync para análisis posterior
+        # Journal: record the resync for later analysis
         try:
             journal.event(sig_id, "signal_resync_from_mt5",
                           market_ticket=sig.market_ticket,
@@ -635,22 +634,22 @@ def _resync_orphan_positions():
 
 
 def _finalize_journal_orphans():
-    """Finaliza señales HUERFANAS del journal usando el historial de MT5.
+    """Finalizes ORPHAN signals in the journal using MT5 history.
 
-    Causa raiz (auditoria 2026-05-16): si el bot se reinicia y las
-    posiciones de una senal YA cerraron en MT5, _resync_orphan_positions
-    no las recupera (solo reconstruye posiciones ABIERTAS). La senal queda
-    'signal_received' sin 'signal_closed' para siempre — el journal
-    descuadra la contabilidad.
+    Root cause (audit 2026-05-16): if the bot restarts and a signal's
+    positions have ALREADY closed in MT5, _resync_orphan_positions doesn't
+    recover them (it only rebuilds OPEN positions). The signal stays as
+    'signal_received' with no 'signal_closed' forever — the journal's
+    accounting no longer balances.
 
-    Esta funcion (corre al startup, despues del resync):
-      1. Lee el journal, detecta huerfanos recientes (received sin closed).
-      2. Consulta MT5 history_deals.
-      3. Si todas las posiciones del huerfano cerraron en MT5 → emite el
-         signal_closed retroactivo con el P&L REAL de MT5.
+    This function (runs at startup, after the resync):
+      1. Reads the journal, detects recent orphans (received without closed).
+      2. Queries MT5 history_deals.
+      3. If all of an orphan's positions closed in MT5 → emits the
+         retroactive signal_closed with the REAL MT5 P&L.
 
-    Solo mira los ultimos 7 dias — huerfanos mas viejos no afectan a la
-    operativa actual.
+    Only looks at the last 7 days — older orphans don't affect current
+    trading.
     """
     import json as _json
     import re as _re
@@ -662,7 +661,7 @@ def _finalize_journal_orphans():
     if not events_file.exists():
         return
 
-    # 1. Detectar huerfanos del journal
+    # 1. Detect journal orphans
     received = {}
     closed = set()
     try:
@@ -676,7 +675,7 @@ def _finalize_journal_orphans():
             elif ev == "signal_closed":
                 closed.add(sid)
     except Exception as e:
-        print(f"[OrphanFinalizer] error leyendo journal: {e}")
+        print(f"[OrphanFinalizer] error reading journal: {e}")
         return
 
     cutoff_iso = (datetime.utcnow() - timedelta(days=7)).isoformat()
@@ -684,19 +683,19 @@ def _finalize_journal_orphans():
                if s not in closed and s and s.startswith("canal")
                and t >= cutoff_iso}
     if not orphans:
-        print("[OrphanFinalizer] sin huerfanos recientes en el journal. OK.")
+        print("[OrphanFinalizer] no recent orphans in the journal. OK.")
         return
 
-    print(f"[OrphanFinalizer] {len(orphans)} huerfanos recientes en journal: "
+    print(f"[OrphanFinalizer] {len(orphans)} recent orphans in journal: "
           f"{sorted(orphans.keys())}")
 
-    # 2. Consultar MT5 history
+    # 2. Query MT5 history
     t_from = datetime.now(timezone.utc) - timedelta(days=7)
     t_to = datetime.now(timezone.utc) + timedelta(hours=1)
     try:
         deals = mt5.history_deals_get(t_from, t_to) or []
     except Exception as e:
-        print(f"[OrphanFinalizer] error consultando MT5: {e}")
+        print(f"[OrphanFinalizer] error querying MT5: {e}")
         return
 
     rx = _re.compile(r"(?:DCA_)?c([12])_(\d+)")
@@ -711,7 +710,7 @@ def _finalize_journal_orphans():
                 pos_to_sig[pid] = f"canal{m.group(1)}_{m.group(2)}"
                 break
 
-    # P&L y estado por señal
+    # P&L and status per signal
     sig_pnl = defaultdict(float)
     sig_has_open = defaultdict(bool)
     sig_has_deals = set()
@@ -725,14 +724,14 @@ def _finalize_journal_orphans():
         else:
             sig_has_open[sig] = True
 
-    # 3. Finalizar los huerfanos cuyas posiciones cerraron TODAS en MT5
+    # 3. Finalize orphans whose positions ALL closed in MT5
     n_fixed = 0
     for sid in orphans:
         if sid not in sig_has_deals:
-            # Nunca abrio posicion (ej. market_fill_failed) — no finalizar
+            # Never opened a position (e.g. market_fill_failed) — don't finalize
             continue
         if sig_has_open.get(sid):
-            # Aun tiene posiciones abiertas — el resync/reconciler la maneja
+            # Still has open positions — the resync/reconciler handles it
             continue
         pnl = round(sig_pnl.get(sid, 0.0), 2)
         try:
@@ -740,20 +739,20 @@ def _finalize_journal_orphans():
                           total_pl=pnl, source="mt5_history_startup")
             journal.event(sid, "signal_closed",
                           tag="ORPHAN_RECONCILED", total_pl=pnl)
-            print(f"  • {sid}: finalizado retroactivo P&L=${pnl:+.2f} "
-                  f"(cierre detectado en MT5 history)")
+            print(f"  • {sid}: retroactively finalized P&L=${pnl:+.2f} "
+                  f"(close detected in MT5 history)")
             n_fixed += 1
         except Exception as e:
-            print(f"  ! error finalizando {sid}: {e}")
+            print(f"  ! error finalizing {sid}: {e}")
 
-    print(f"[OrphanFinalizer] {n_fixed} huerfanos finalizados con P&L de MT5.")
+    print(f"[OrphanFinalizer] {n_fixed} orphans finalized with MT5 P&L.")
 
 
 def _git_info() -> dict:
-    """Devuelve info git de la sesión actual (commit, branch, dirty).
-    Best-effort: si git falla devuelve None en cada campo. Va al evento
-    session_started para que cada trade del ledger pueda saber qué
-    versión del código lo ejecutó (rollup en reconcile.py)."""
+    """Returns git info for the current session (commit, branch, dirty).
+    Best-effort: returns None for each field if git fails. Included in the
+    session_started event so every ledger trade knows which code version
+    executed it (rollup in reconcile.py)."""
     import subprocess
 
     def _run(args):
@@ -776,53 +775,63 @@ async def main():
     print("  Telegram Signal Copier")
     print("=" * 60)
 
-    # Marca de sesión — versión del código que ejecuta este arranque.
-    # El reconcile asocia cada trade con el session_started cuya ventana
-    # lo cubre → cada fila del ledger carga su `bot_version`.
+    # Session marker — code version running this startup.
+    # Reconcile matches each trade with the session_started whose window
+    # covers it → every ledger row carries its `bot_version`.
     journal.event("bot", "session_started", **_git_info(),
                   started_utc=datetime.utcnow().isoformat(timespec="seconds"))
 
-    # Validar configuración mínima
+    # Validate minimal configuration
     if not config.CANAL1_BUY_STICKER_ID or not config.CANAL1_SELL_STICKER_ID:
-        print("\n⚠  AVISO: IDs de stickers de Canal 1 no configurados.")
-        print("   El bot abrirá mercado solo cuando reconozca el sticker.")
-        print("   Cuando llegue un sticker nuevo, el ID aparecerá en consola.\n")
+        print("\n⚠  WARNING: Channel 1 sticker IDs not configured.")
+        print("   The bot will only open a market order when it recognizes the sticker.")
+        print("   When a new sticker arrives, its ID will appear in the console.\n")
 
-    # Conectar MT5
+    # Connect MT5
     if not executor.init():
-        print("[ERROR] No se puede conectar a MT5. Asegúrate de que el terminal está abierto.")
+        print("[ERROR] Cannot connect to MT5. Make sure the terminal is open.")
         sys.exit(1)
 
-    # Resync posiciones huérfanas: si el bot reinició dejando posiciones
-    # abiertas en MT5, las recoge para que auto-finalize las trackee.
+    # Resync orphan positions: if the bot restarted leaving positions open
+    # in MT5, pick them up so auto-finalize tracks them.
     _resync_orphan_positions()
 
-    # Finaliza huerfanos del journal: senales que cerraron en MT5 mientras
-    # el bot no las trackeaba (reinicio + posiciones ya cerradas). Registra
-    # el signal_closed retroactivo con el P&L real — sin esto el journal
-    # descuadra la contabilidad (auditoria 2026-05-16).
+    # Finalize journal orphans: signals that closed in MT5 while the bot
+    # wasn't tracking them (restart + already closed positions). Records the
+    # retroactive signal_closed with real P&L — without this the journal's
+    # accounting no longer balances (audit 2026-05-16).
     _finalize_journal_orphans()
 
-    # Iniciar Telethon
+    # Start Telethon
     await client.start(phone=config.TELEGRAM_PHONE)
     me = await client.get_me()
-    print(f"\n[Telegram] Conectado como: {me.first_name} (@{me.username})")
-    print(f"[Telegram] Escuchando Canal 1 (ID={config.CANAL_1_ID})")
-    print(f"[Telegram] Escuchando Canal 2 (ID={config.CANAL_2_ID})")
-    print("\n  Bot activo. Ctrl+C para detener.\n")
+    print(f"\n[Telegram] Connected as: {me.first_name} (@{me.username})")
+    print(f"[Telegram] Listening to Channel 1 (ID={config.CANAL_1_ID})")
+    print(f"[Telegram] Listening to Channel 2 (ID={config.CANAL_2_ID})")
+    if config.AI_INTENT_MODE:
+        print(f"[AI] PipCommander mode active — Gemini ({config.AI_MODEL}) "
+              f"interprets every message. DRY_RUN={config.AI_DRY_RUN} "
+              f"MIN_CONF={config.AI_MIN_CONFIDENCE}")
+    print("\n  Bot active. Press Ctrl+C to stop.\n")
 
     asyncio.ensure_future(_heartbeat())
     asyncio.ensure_future(_telegram_connection_monitor())
     asyncio.ensure_future(_mt5_connection_monitor())
-    # Watchdog: notify URGENT si una signal abierta lleva >2min sin TPs/SL
-    # aplicados. Defensa de ultimo recurso para casos como canal1_19484
-    # y canal1_19498 (sesion 2026-05-07) donde el flujo normal fallo y
-    # las posiciones quedaron NAKED en MT5 sin que el bot avisara.
-    asyncio.ensure_future(_naked_signal_watchdog())
+    # Watchdog: URGENT notify if an open signal has gone >2min with no TPs/SL
+    # applied. Last-resort defense for cases like canal1_19484 and
+    # canal1_19498 (2026-05-07 session) where the normal flow failed and
+    # positions were left NAKED in MT5 without the bot noticing.
+    # In AI mode entries are opened WITHOUT SL/TP on purpose: PipCommander
+    # sends those levels in later messages. The NAKED watchdog would raise
+    # false alarms, so it's disabled while AI_ALLOW_NAKED=1.
+    if not (config.AI_INTENT_MODE and config.AI_ALLOW_NAKED):
+        asyncio.ensure_future(_naked_signal_watchdog())
+    else:
+        print("[AI] NAKED watchdog disabled (SL/TP arrive in later messages)")
     asyncio.ensure_future(_pending_correction_watchdog())
     asyncio.ensure_future(_position_reconciler())
-    # Poller activo: bypass del updateChannelTooLong de Telethon.
-    # Entrega mensajes y edits de Canal 2 en ~1s en lugar de 60-600s.
+    # Active poller: bypasses Telethon's updateChannelTooLong.
+    # Delivers Channel 2 messages and edits in ~1s instead of 60-600s.
     asyncio.ensure_future(poll_loop())
 
     try:
@@ -831,7 +840,7 @@ async def main():
         journal.event("bot", "session_closed",
                       ended_utc=datetime.utcnow().isoformat(timespec="seconds"))
         executor.shutdown()
-        print("\nBot detenido.")
+        print("\nBot stopped.")
 
 
 if __name__ == "__main__":

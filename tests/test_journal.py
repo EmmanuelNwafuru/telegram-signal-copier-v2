@@ -1,12 +1,12 @@
 """
-test_journal.py — Suite de regresion para journal.anomaly() y health_verdict().
+test_journal.py — Regression suite for journal.anomaly() and health_verdict().
 
-La capa de anomalias estructurada (categoria + severidad) sobre el journal.
+The structured anomaly layer (category + severity) over the journal.
 Spec: docs/superpowers/specs/2026-05-19-registro-anomalias-design.md
 
-ISOLATION: el fixture redirige EVENTS_FILE/JOURNAL_FILE a tmp_path con
-monkeypatch para NO contaminar data/trade_events.jsonl real (problema
-visto con test_pending_actions que escribia al journal de produccion).
+ISOLATION: the fixture redirects EVENTS_FILE/JOURNAL_FILE to tmp_path with
+monkeypatch so as NOT to contaminate the real data/trade_events.jsonl (a problem
+seen with test_pending_actions, which wrote to the production journal).
 """
 import json
 
@@ -17,7 +17,7 @@ import journal
 
 @pytest.fixture
 def isolated_journal(tmp_path, monkeypatch):
-    """Redirige EVENTS_FILE/JOURNAL_FILE a tmp_path."""
+    """Redirects EVENTS_FILE/JOURNAL_FILE to tmp_path."""
     monkeypatch.setattr(journal, "EVENTS_FILE", tmp_path / "events.jsonl")
     monkeypatch.setattr(journal, "JOURNAL_FILE", tmp_path / "journal.csv")
     return tmp_path / "events.jsonl"
@@ -54,7 +54,7 @@ class TestAnomaly:
             journal.anomaly("s1", "OOPS", "info", "x")
 
     def test_critical_triggers_notify(self, isolated_journal, monkeypatch):
-        """severity='critical' debe invocar _notify_critical con (sig, cat, det, ctx)."""
+        """severity='critical' must call _notify_critical with (sig, cat, det, ctx)."""
         calls = []
         monkeypatch.setattr(
             journal, "_notify_critical",
@@ -67,7 +67,7 @@ class TestAnomaly:
         calls = []
         monkeypatch.setattr(journal, "_notify_critical",
                             lambda *a: calls.append(a))
-        journal.anomaly("s1", "sl_be", "warning", "BE imposible")
+        journal.anomaly("s1", "sl_be", "warning", "BE impossible")
         assert calls == []
 
     def test_info_does_not_trigger_notify(self, isolated_journal,
@@ -75,7 +75,7 @@ class TestAnomaly:
         calls = []
         monkeypatch.setattr(journal, "_notify_critical",
                             lambda *a: calls.append(a))
-        journal.anomaly("s1", "channel_msg", "info", "reply a senal cerrada")
+        journal.anomaly("s1", "channel_msg", "info", "reply to closed signal")
         assert calls == []
 
     def test_outcome_category_is_valid_for_trade_results(self, isolated_journal):

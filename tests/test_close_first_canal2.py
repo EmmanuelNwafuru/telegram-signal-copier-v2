@@ -1,22 +1,22 @@
 """
-test_close_first_canal2.py — Estrategia C: TP=BE + time-stop.
+test_close_first_canal2.py — Strategy C: TP=BE + time-stop.
 
-Cuando llega CLOSE_FIRST en canal2:
-  - Si precio en profit > +0.5 pts del entry: aplicar lógica clásica
-    (cerrar n//2 a mercado, ya validada en otros tests).
-  - Si NO hay profit (precio <= entry+0.5): rama RESCATE BE:
-        1. Poner TP=BE en LAS 5 posiciones (no cerrar nada a mercado).
-        2. Time-stop 60s: si quedan posiciones abiertas al expirar,
-           cerrar a mercado.
+When CLOSE_FIRST arrives on Channel 2:
+  - If price is in profit by > +0.5 pts from entry: apply the classic logic
+    (close n//2 at market, already validated in other tests).
+  - If there's NO profit (price <= entry+0.5): BE RESCUE branch:
+        1. Set TP=BE on ALL 5 positions (don't close anything at market).
+        2. 60s time-stop: if positions are still open when it expires,
+           close them at market.
 
-Diseñada tras analizar 5 señales CLOSE_FIRST perdedoras (19+20 mayo):
-en canal2_12691 (el peor de la sesión, −$26.55) el precio rebotó al
-entry en 7 segundos pero la lógica actual ya había cerrado en pérdida
-las 2 con menor recorrido y las 3 restantes hit SL del proveedor.
+Designed after analyzing 5 losing CLOSE_FIRST signals (May 19+20):
+in canal2_12691 (the worst of the session, −$26.55) price bounced back to
+entry within 7 seconds, but the current logic had already closed the 2 with
+the smallest move at a loss, and the remaining 3 hit the provider's SL.
 
-Tests cubren:
-  1) _close_first_decision (decisor puro)
-  2) _safe_tp_be (TP=BE respetando stops_level del broker)
+Tests cover:
+  1) _close_first_decision (pure decision maker)
+  2) _safe_tp_be (TP=BE respecting the broker's stops_level)
 """
 import pytest
 
@@ -28,40 +28,40 @@ from state import Signal
 
 
 class TestCloseFirstDecision:
-    """Decide la rama de CLOSE_FIRST para canal2:
-       'close_half'    → lógica clásica (cerrar mitad a mercado + BE rest).
-       'set_tp_be_all' → rama rescate (TP=BE en todas + time-stop).
+    """Decides the CLOSE_FIRST branch for Channel 2:
+       'close_half'    → classic logic (close half at market + BE the rest).
+       'set_tp_be_all' → rescue branch (TP=BE on all + time-stop).
     """
 
     def test_profit_significativo_close_half(self):
-        # +1.5 pts en profit → la lógica clásica gana (asegurar parciales)
+        # +1.5 pts in profit → classic logic wins (lock in partials)
         assert _close_first_decision(price_vs_entry_pts=1.5) == "close_half"
 
     def test_profit_justo_en_threshold_close_half(self):
-        # +0.5 pts exacto: no estrictamente >, así que cae al rescate
-        # NOTA decisión: ">" estricto → en threshold exacto NO se considera
-        # profit suficiente. Es la rama segura.
+        # Exactly +0.5 pts: not strictly >, so it falls through to rescue
+        # Decision note: strict ">" → at the exact threshold it is NOT
+        # considered sufficient profit. This is the safe branch.
         assert _close_first_decision(price_vs_entry_pts=0.5) == "set_tp_be_all"
 
     def test_profit_pequeno_set_tp_be(self):
-        # +0.3 pts no es suficiente — usar rescate
+        # +0.3 pts isn't enough — use rescue
         assert _close_first_decision(price_vs_entry_pts=0.3) == "set_tp_be_all"
 
     def test_be_exacto_set_tp_be(self):
-        # 0.0 pts (precio == entry) → rescate
+        # 0.0 pts (price == entry) → rescue
         assert _close_first_decision(price_vs_entry_pts=0.0) == "set_tp_be_all"
 
     def test_loss_set_tp_be(self):
-        # En loss claramente → rescate (caso canal2_12691)
+        # Clearly at a loss → rescue (case canal2_12691)
         assert _close_first_decision(price_vs_entry_pts=-0.41) == "set_tp_be_all"
 
     def test_loss_grande_set_tp_be(self):
-        # Loss grande → rescate (caso canal2_12631 con -3.06)
+        # Large loss → rescue (case canal2_12631 with -3.06)
         assert _close_first_decision(price_vs_entry_pts=-3.06) == "set_tp_be_all"
 
     def test_threshold_configurable(self):
-        # Permitir override del threshold (default 0.5)
-        # Con threshold=1.0, +0.7 debe ir a rescate (no a close_half)
+        # Allow a threshold override (default 0.5)
+        # With threshold=1.0, +0.7 must go to rescue (not close_half)
         assert _close_first_decision(price_vs_entry_pts=0.7,
                                       profit_threshold_pts=1.0) == "set_tp_be_all"
         assert _close_first_decision(price_vs_entry_pts=1.5,
@@ -69,53 +69,54 @@ class TestCloseFirstDecision:
 
 
 class TestSafeTpBe:
-    """TP=BE respetando stops_level del broker.
+    """TP=BE respecting the broker's stops_level.
 
-    MT5 rechaza con INVALID_STOPS (10016) si pones TP demasiado cerca del
-    precio actual. Necesitamos garantizar que el TP esté FUERA del
-    stops_level por el lado correcto. Si entry+padding es legal: usar.
-    Si no: usar current_price + stops_level + padding.
+    MT5 rejects with INVALID_STOPS (10016) if the TP is too close to the
+    current price. We must ensure the TP is OUTSIDE stops_level on the
+    correct side. If entry+padding is legal, use it; otherwise use
+    current_price + stops_level + padding.
     """
 
     def test_buy_precio_bajo_entry_tp_en_entry_padding(self):
-        # BUY @ 4488.85, precio actual 4488.38 (en loss), stops_level=1
-        # entry+0.05 = 4488.90 → 0.52 pts por encima del precio ✓
-        # min_legal = 4488.38 + 1 + 0.05 = 4489.43 → entry+pad NO cumple → 4489.43
+        # BUY @ 4488.85, current price 4488.38 (at a loss), stops_level=1
+        # entry+0.05 = 4488.90 → 0.52 pts above price ✓
+        # min_legal = 4488.38 + 1 + 0.05 = 4489.43 → entry+pad fails → 4489.43
         tp = _safe_tp_be("BUY", entry=4488.85, current_price=4488.38,
                           stops_level_pts=1.0, padding_pts=0.05)
         assert tp == pytest.approx(4489.43, abs=0.01)
 
     def test_buy_precio_bajo_entry_grande_stops_level_chico(self):
-        # BUY @ 4488.85, precio 4488.0 (-0.85), stops_level=0.3
-        # entry+0.05 = 4488.90 → 0.90 pts por encima ✓
+        # BUY @ 4488.85, price 4488.0 (-0.85), stops_level=0.3
+        # entry+0.05 = 4488.90 → 0.90 pts above ✓
         # min_legal = 4488.0 + 0.3 + 0.05 = 4488.35
-        # entry+pad (4488.90) >= min_legal (4488.35) → usar entry+pad
+        # entry+pad (4488.90) >= min_legal (4488.35) → use entry+pad
         tp = _safe_tp_be("BUY", entry=4488.85, current_price=4488.0,
                           stops_level_pts=0.3, padding_pts=0.05)
         assert tp == pytest.approx(4488.90, abs=0.01)
 
     def test_buy_precio_sobre_entry_tp_min_legal(self):
-        # BUY @ 4527.86, precio 4529.01 (en profit pequeno), stops_level=1
-        # entry+0.05 = 4527.91 (POR DEBAJO del precio actual!) → MT5 rechazaria
-        # min_legal = 4529.01 + 1 + 0.05 = 4530.06 → usar este
-        # Pero ojo: si TP > precio, MT5 lo TRATA como TP normal (cierra cuando bid alcanza)
-        # En modo BE rescate queremos cerrar RAPIDO → max(entry+pad, min_legal)
+        # BUY @ 4527.86, price 4529.01 (small profit), stops_level=1
+        # entry+0.05 = 4527.91 (BELOW current price!) → MT5 would reject
+        # min_legal = 4529.01 + 1 + 0.05 = 4530.06 → use this
+        # But note: if TP > price, MT5 TREATS it as a normal TP (closes when
+        # bid reaches it). In BE rescue mode we want to close FAST →
+        # max(entry+pad, min_legal)
         tp = _safe_tp_be("BUY", entry=4527.86, current_price=4529.01,
                           stops_level_pts=1.0, padding_pts=0.05)
         assert tp == pytest.approx(4530.06, abs=0.01)
 
     def test_sell_precio_sobre_entry_tp_en_entry_padding(self):
-        # SELL @ 4500.0, precio 4500.5 (en loss para SELL), stops_level=1
+        # SELL @ 4500.0, price 4500.5 (at a loss for SELL), stops_level=1
         # entry-0.05 = 4499.95
         # max_legal = 4500.5 - 1 - 0.05 = 4499.45
-        # entry-pad (4499.95) > max_legal (4499.45) → entry-pad NO cumple (debe ser <=)
-        # → usar max_legal = 4499.45
+        # entry-pad (4499.95) > max_legal (4499.45) → entry-pad fails (must be <=)
+        # → use max_legal = 4499.45
         tp = _safe_tp_be("SELL", entry=4500.0, current_price=4500.5,
                           stops_level_pts=1.0, padding_pts=0.05)
         assert tp == pytest.approx(4499.45, abs=0.01)
 
     def test_sell_precio_bajo_entry_tp_min_de_los_dos(self):
-        # SELL en profit (precio < entry): TP por debajo del precio actual
+        # SELL in profit (price < entry): TP below the current price
         # entry-0.05 = 4499.95
         # max_legal = 4499.0 - 1 - 0.05 = 4497.95
         # min(entry-pad=4499.95, max_legal=4497.95) = 4497.95
@@ -124,7 +125,7 @@ class TestSafeTpBe:
         assert tp == pytest.approx(4497.95, abs=0.01)
 
     def test_default_padding_005(self):
-        # Sin padding explícito, usa 0.05
+        # With no explicit padding, uses 0.05
         tp = _safe_tp_be("BUY", entry=4500.0, current_price=4499.0,
                           stops_level_pts=0.5)
         # entry+0.05 = 4500.05; min_legal = 4499.0 + 0.5 + 0.05 = 4499.55
@@ -132,7 +133,7 @@ class TestSafeTpBe:
         assert tp == pytest.approx(4500.05, abs=0.01)
 
     def test_stops_level_cero(self):
-        # Algunos brokers no exigen distancia mínima
+        # Some brokers don't require a minimum distance
         tp = _safe_tp_be("BUY", entry=4500.0, current_price=4499.5,
                           stops_level_pts=0.0)
         # entry+0.05 = 4500.05; min_legal = 4499.5 + 0 + 0.05 = 4499.55
@@ -144,7 +145,7 @@ class TestSafeTpBe:
 
 @pytest.fixture
 def isolated_journal(tmp_path, monkeypatch):
-    """Redirige el journal a tmp para no contaminar data/ real."""
+    """Redirects the journal to tmp so real data/ isn't polluted."""
     monkeypatch.setattr(journal, "EVENTS_FILE", tmp_path / "events.jsonl")
     monkeypatch.setattr(journal, "JOURNAL_FILE", tmp_path / "journal.csv")
     return tmp_path / "events.jsonl"
@@ -152,7 +153,7 @@ def isolated_journal(tmp_path, monkeypatch):
 
 @pytest.fixture
 def captured_closes(monkeypatch):
-    """Captura las llamadas a pending_actions.enqueue_close_position."""
+    """Captures calls to pending_actions.enqueue_close_position."""
     calls = []
 
     def _fake_enqueue_close(signal, ticket, label=""):
@@ -164,10 +165,10 @@ def captured_closes(monkeypatch):
 
 
 class TestCloseFirstBeTimeout:
-    """El time-stop de la rama RESCATE BE. Tras N segundos cierra a mercado
-    las posiciones que el precio no llevó a BE.
+    """The time-stop of the BE RESCUE branch. After N seconds it closes at
+    market any positions the price didn't carry to BE.
 
-    Usamos timeout_s=0 → asyncio.sleep(0) cede el loop pero no espera.
+    We use timeout_s=0 → asyncio.sleep(0) yields the loop but doesn't wait.
     """
 
     def _signal(self, status="open", be_armed=True):
@@ -181,23 +182,23 @@ class TestCloseFirstBeTimeout:
     async def test_timeout_cierra_las_que_quedan_abiertas(
             self, isolated_journal, captured_closes, monkeypatch):
         sig = self._signal()
-        # 3 de 5 siguen abiertas (el precio no rebotó a BE)
+        # 3 of 5 remain open (price didn't bounce back to BE)
         monkeypatch.setattr(listener.executor, "position_pnls",
                             lambda tickets: [(502, -5.0), (503, -5.0),
                                              (504, -5.1)])
         await _close_first_be_timeout(sig, 0)
-        # Las 3 abiertas se cierran a mercado
+        # The 3 open ones are closed at market
         assert sorted(c["ticket"] for c in captured_closes) == [502, 503, 504]
-        # Se registran en close_first_tickets (para tag correcto)
+        # They're recorded in close_first_tickets (for the correct tag)
         assert set(sig.close_first_tickets) == {502, 503, 504}
-        # La rama se desarma
+        # The branch is disarmed
         assert sig.close_first_be_armed is False
         assert sig.close_first_be_deadline is None
 
     async def test_timeout_no_cierra_si_todo_resuelto_por_be(
             self, isolated_journal, captured_closes, monkeypatch):
         sig = self._signal()
-        # El precio rebotó: todas cerraron por TP-BE antes del timeout
+        # Price bounced: all closed via TP-BE before the timeout
         monkeypatch.setattr(listener.executor, "position_pnls",
                             lambda tickets: [])
         await _close_first_be_timeout(sig, 0)
@@ -206,8 +207,8 @@ class TestCloseFirstBeTimeout:
 
     async def test_timeout_no_actua_si_desarmado(
             self, isolated_journal, captured_closes, monkeypatch):
-        # close_first_be_armed=False → el canal mandó CLOSE_ALL mientras
-        # dormíamos. No debe tocar nada.
+        # close_first_be_armed=False → the channel sent CLOSE_ALL while
+        # we were sleeping. It must not touch anything.
         sig = self._signal(be_armed=False)
         monkeypatch.setattr(listener.executor, "position_pnls",
                             lambda tickets: [(502, -5.0)])
@@ -216,7 +217,7 @@ class TestCloseFirstBeTimeout:
 
     async def test_timeout_no_actua_si_senal_cerrada(
             self, isolated_journal, captured_closes, monkeypatch):
-        # status != open → la señal ya cerró. Desarmar y salir.
+        # status != open → the signal already closed. Disarm and exit.
         sig = self._signal(status="closed")
         monkeypatch.setattr(listener.executor, "position_pnls",
                             lambda tickets: [(502, -5.0)])
@@ -226,21 +227,21 @@ class TestCloseFirstBeTimeout:
 
     async def test_timeout_nunca_lanza_excepcion(
             self, isolated_journal, captured_closes, monkeypatch):
-        # Defensivo: si position_pnls crashea, el time-stop no debe
-        # propagar la excepción (es fire-and-forget).
+        # Defensive: if position_pnls crashes, the time-stop must not
+        # propagate the exception (it's fire-and-forget).
         sig = self._signal()
 
         def _boom(tickets):
             raise RuntimeError("MT5 down")
 
         monkeypatch.setattr(listener.executor, "position_pnls", _boom)
-        # No debe lanzar
+        # Must not raise
         await _close_first_be_timeout(sig, 0)
 
 
 class TestCloseFirstBeRescue:
-    """La función que ARMA el rescate: pone TP=BE en todas las posiciones,
-    marca la señal y lanza el time-stop."""
+    """The function that ARMS the rescue: sets TP=BE on all positions,
+    marks the signal and launches the time-stop."""
 
     def _signal(self):
         sig = Signal(channel="canal2", message_id=99002, direction="BUY",
@@ -274,10 +275,10 @@ class TestCloseFirstBeRescue:
 
     @pytest.fixture
     def no_side_effects(self, monkeypatch):
-        """Neutraliza task spawn + notify para testear _close_first_be_rescue
-        sin lanzar el time-stop real ni mandar Telegram."""
+        """Neutralizes task spawn + notify to test _close_first_be_rescue
+        without launching the real time-stop or sending Telegram."""
         def _fake_ensure_future(coro):
-            # cerrar el coroutine evita 'coroutine never awaited'
+            # closing the coroutine avoids 'coroutine never awaited'
             try:
                 coro.close()
             except Exception:
@@ -289,7 +290,7 @@ class TestCloseFirstBeRescue:
         async def _fake_notify(*a, **k):
             return None
         monkeypatch.setattr(listener, "notify", _fake_notify)
-        # stops_level del broker → 1.0 fijo para el test
+        # broker stops_level → fixed at 1.0 for the test
         monkeypatch.setattr(listener.mt5_errors if hasattr(listener, "mt5_errors")
                             else __import__("mt5_errors"),
                             "get_stops_level_pts", lambda: 1.0)
@@ -299,10 +300,10 @@ class TestCloseFirstBeRescue:
         sig = self._signal()
         await _close_first_be_rescue(sig, self._pos_info(),
                                      cur_price=4488.38, entry_avg=4488.91)
-        # TP=BE encolado para las 5 posiciones
+        # TP=BE enqueued for the 5 positions
         assert sorted(c["ticket"] for c in captured_modifies) == [
             600, 601, 602, 603, 604]
-        # Todos al mismo TP=BE (un único nivel común)
+        # All at the same TP=BE (a single common level)
         tps = {c["new_tp"] for c in captured_modifies}
         assert len(tps) == 1
         # TP=BE seguro: max(entry+0.05, cur+stops+0.05)
@@ -319,7 +320,7 @@ class TestCloseFirstBeRescue:
 
     async def test_rescue_idempotente(
             self, isolated_journal, captured_modifies, no_side_effects):
-        # Segunda llamada con la rama ya armada → no re-encola nada
+        # Second call with the branch already armed → nothing re-enqueued
         sig = self._signal()
         await _close_first_be_rescue(sig, self._pos_info(),
                                      cur_price=4488.38, entry_avg=4488.91)

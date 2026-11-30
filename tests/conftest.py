@@ -1,21 +1,21 @@
 """
-conftest.py — Fixtures compartidas para los tests.
+conftest.py — Shared fixtures for the tests.
 
-Carga env vars dummy ANTES de cualquier import del proyecto, porque
-config.py llama a _require() en import time y abortaria si falta una.
+Loads dummy env vars BEFORE any project import, because config.py calls
+_require() at import time and would abort if one were missing.
 
-Provee samples de mensajes REALES capturados del journal de produccion
-(data/trade_events.jsonl) para que los tests reflejen lo que ocurre en
-vivo, no casos teoricos.
+Provides samples of REAL messages captured from the production journal
+(data/trade_events.jsonl) so the tests reflect what happens in live trading,
+not theoretical cases.
 """
 
 import os
 import sys
 from pathlib import Path
 
-# ─── Setup env ANTES de cualquier import del proyecto ───────────────────────
-# config.py importa python-dotenv y llama _require() en module-load time.
-# Sin estas vars el import explota antes de que pytest pueda hacer nada.
+# ─── Env setup BEFORE any project import ────────────────────────────────────
+# config.py imports python-dotenv and calls _require() at module load time.
+# Without these vars the import blows up before pytest can do anything.
 
 os.environ.setdefault("TELEGRAM_API_ID", "1")
 os.environ.setdefault("TELEGRAM_API_HASH", "test_hash")
@@ -27,30 +27,30 @@ os.environ.setdefault("MT5_LOGIN", "1")
 os.environ.setdefault("MT5_PASSWORD", "test_pwd")
 os.environ.setdefault("MT5_SERVER", "TestServer-Demo")
 
-# Asegurar que la raiz del proyecto este en sys.path para que `import parser`,
-# `import classifier`, etc. funcionen desde cualquier cwd.
+# Make sure the project root is on sys.path so `import parser`,
+# `import classifier`, etc. work from any cwd.
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 
-# ─── Samples de mensajes REALES del journal ─────────────────────────────────
-# Capturados de data/trade_events.jsonl. Sirven para que los tests reflejen
-# lo que el bot ve en produccion, no casos sinteticos.
+# ─── REAL message samples from the journal ─────────────────────────────────
+# Captured from data/trade_events.jsonl so the tests reflect what the bot sees
+# in production, not synthetic cases.
 
 import pytest
 
 
-# ── Canal 2: mensajes de entrada (sticker BUY/SELL NOW + edits con rango) ──
+# ── Channel 2: entry messages (BUY/SELL NOW sticker + range edits) ─────────
 
 CANAL2_ENTRY_NEW = "XAU USD BUY NOW"
 CANAL2_ENTRY_NEW_SELL = "XAU USD SELL NOW"
 
-# Edit posterior con rango incluido (canal 2 edita el mismo mensaje)
+# Later edit including the range (Channel 2 edits the same message)
 CANAL2_ENTRY_WITH_RANGE = "XAU USD SELL NOW\n\n4585-4590"
 CANAL2_ENTRY_WITH_RANGE_BUY = "XAU USD BUY NOW\n\n4638-4633"
 
-# Mensaje completo con rango + TPs + SL (caso de estado final)
+# Complete message with range + TPs + SL (final-state case)
 CANAL2_FULL_SIGNAL = """XAU USD BUY NOW
 
 4795-4799
@@ -63,7 +63,7 @@ TP5: 4810
 SL: 4791"""
 
 
-# ── Canal 1: mensajes de texto que llegan tras el sticker ──
+# ── Channel 1: text messages arriving after the sticker ────────────────────
 
 CANAL1_TEXT_SELL = """SELL GOLD NOW  4785-90
 🎯 TP1: 4780.00
@@ -82,10 +82,10 @@ CANAL1_TEXT_BUY_SINGLE = """BUY GOLD NOW @4810
 CANAL1_TEXT_RELAXED = "Buy Gold @4700 TP1 4695 SL 4710"
 
 
-# ── Mensajes de gestion (mgmt_msg del journal) ──
-# Cada tupla: (texto_real, accion_esperada_regex, confianza_regex)
-# La accion esperada es la PRIMERA accion no-INFORMATIONAL si hay varias.
-# Si el regex devuelve solo INFORMATIONAL, se indica.
+# ── Management messages (journal mgmt_msg) ─────────────────────────────────
+# Each tuple: (real_text, expected_action_regex, regex_confidence)
+# The expected action is the FIRST non-INFORMATIONAL action if there are several.
+# If the regex returns only INFORMATIONAL, that is noted.
 
 MGMT_MOVE_SL_TO_PRICE = "I will adjust my stop loss to 4717"
 
@@ -111,7 +111,7 @@ MGMT_CLOSE_AT_TP = "Lets close TP1 here"
 
 MGMT_PURE_LEVELS = "TP1 4705.50"
 MGMT_PURE_LEVELS_MULTI = "TP1=4688.41 | TP2=4690.41 | TP3=4692.41"
-MGMT_PURE_LEVELS_TPSP = "TP1 4705.50 SP 4716.50"  # SP es alias de SL
+MGMT_PURE_LEVELS_TPSP = "TP1 4705.50 SP 4716.50"  # SP is an alias for SL
 
 MGMT_INFO_TP1_HIT = "TP1 HIT"
 MGMT_INFO_TP_NUMS = ["TP1 hit", "TP2 hit", "TP3 hit", "TP4 hit", "TP5 hit"]
@@ -150,7 +150,7 @@ HIGH_RISK_PATTERNS_REAL = [
 ]
 
 
-# ── Rangos y TPs reales del journal ──
+# ── Real ranges and TPs from the journal ───────────────────────────────────
 
 REAL_RANGES_CANAL2 = [
     (4707.5, 4712.0),
@@ -159,7 +159,7 @@ REAL_RANGES_CANAL2 = [
     (4690.0, 4695.0),
     (4685.0, 4690.0),
     (4610.5, 4616.5),
-    (4621.5, 4626.5),  # canal2_12161 del 2026-05-06
+    (4621.5, 4626.5),  # canal2_12161 from 2026-05-06
 ]
 
 REAL_TPS_CANAL2 = [
@@ -168,7 +168,7 @@ REAL_TPS_CANAL2 = [
     [4694.0],
     [4572.0],
     [4562.0],
-    [4618.5, 4616.5, 4615.0, 4613.0, 4608.0],  # canal2_12161 5 TPs completos
+    [4618.5, 4616.5, 4615.0, 4613.0, 4608.0],  # canal2_12161, all 5 TPs
 ]
 
 
@@ -176,10 +176,10 @@ REAL_TPS_CANAL2 = [
 
 @pytest.fixture
 def fresh_state():
-    """StateManager limpio. Importa state.py y resetea el dict global.
+    """Clean StateManager. Imports state.py and resets the global dict.
 
-    Si tests modifican state.state, este fixture asegura que el siguiente
-    test arranca limpio.
+    If tests modify state.state, this fixture ensures the next test starts
+    clean.
     """
     from state import state
     state._signals.clear()
@@ -189,7 +189,7 @@ def fresh_state():
 
 @pytest.fixture
 def fresh_strategies_history():
-    """Limpia el deque global _recent_sl_hits de strategies.py."""
+    """Clears strategies.py's global _recent_sl_hits deque."""
     import strategies
     strategies._recent_sl_hits.clear()
     yield

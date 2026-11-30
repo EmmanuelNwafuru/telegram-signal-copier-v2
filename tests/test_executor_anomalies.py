@@ -1,17 +1,17 @@
 """
-test_executor_anomalies.py — Helpers PUROS de los detectores Batch D (executor).
+test_executor_anomalies.py — PURE helpers for Batch D detectors (executor).
 
-Batch D instrumenta executor.py para emitir anomaly en superficies que antes
-eran print-only:
+Batch D instruments executor.py to emit anomalies on surfaces that were
+previously print-only:
   - order_send → None (IPC failure)
-  - phantom fill (DONE pero positions_get vacio)
-  - safe_sl con adjusted=None (trade se abriria SIN STOP LOSS)
+  - phantom fill (DONE but positions_get empty)
+  - safe_sl with adjusted=None (trade would open WITHOUT STOP LOSS)
   - magic mismatch (near-miss safety)
-  - position_pnls: None (MT5 down) vs [] (sin posiciones)
-  - slippage alta entre tick read y fill price
+  - position_pnls: None (MT5 down) vs [] (no positions)
+  - high slippage between tick read and fill price
 
-La mayor parte de los fix son emisiones puntuales de anomaly. Aqui
-cubrimos los pocos helpers PUROS con logica de decision:
+Most fixes are point anomaly emissions. Here we cover the few PURE
+helpers with decision logic:
   - _slippage_severity(slip_pts, deviation_pts): None | "warning"
   - _classify_position_pnls_query(raw): "ok" | "empty" | "mt5_down"
 """
@@ -25,54 +25,54 @@ from executor import (
 
 
 class TestSlippageSeverity:
-    """Decide si el slippage entre el price snapshot y el res.price del fill
-    merece anomaly. Umbral: > deviation_pts / 2 = warning (la mitad del
-    deviation permitido es ya un fill muy degradado).
+    """Decides whether slippage between the price snapshot and res.price fill
+    deserves an anomaly. Threshold: > deviation_pts / 2 = warning (half of the
+    allowed deviation is already a very degraded fill).
     """
 
     def test_zero_slip(self):
         assert _slippage_severity(slip_pts=0.0, deviation_pts=30) is None
 
-    def test_slip_pequeno_no_anomaly(self):
-        # 5pts con deviation=30 → ratio 0.16 → OK
+    def test_small_slip_no_anomaly(self):
+        # 5pts with deviation=30 → ratio 0.16 → OK
         assert _slippage_severity(slip_pts=5.0, deviation_pts=30) is None
 
-    def test_slip_mitad_deviation_warning(self):
-        # >50% del deviation permitido = warning
+    def test_half_deviation_slip_warning(self):
+        # >50% of the allowed deviation = warning
         assert _slippage_severity(slip_pts=16.0, deviation_pts=30) == "warning"
 
-    def test_slip_negativo_se_trata_como_absoluto(self):
-        # res.price < tick.price es slippage favorable, pero el detector
-        # debe medir MAGNITUD (anomalia es por ruido del mercado, no por
-        # direccion del slip).
+    def test_negative_slip_treated_as_absolute(self):
+        # res.price < tick.price is favorable slippage, but the detector
+        # must measure MAGNITUDE (anomaly is for market noise, not for
+        # slip direction).
         assert _slippage_severity(slip_pts=-16.0, deviation_pts=30) == "warning"
 
     def test_slip_deviation_0_no_anomaly(self):
-        # Caso degenerado: deviation=0 → cualquier slip seria warning, pero
-        # mejor no alertar en ese caso (probablemente bug del config).
+        # Degenerate case: deviation=0 → any slip would be warning, but
+        # better not to alert in that case (probably config bug).
         assert _slippage_severity(slip_pts=5.0, deviation_pts=0) is None
 
 
 class TestClassifyPositionPnlsQuery:
-    """positions_get() puede devolver None (MT5 IPC down), [] (sin posiciones
-    abiertas), o lista con posiciones. Hoy tratamos None como [] silenciosamente
-    → CLOSE_FIRST puede pensar que no hay nada abierto cuando MT5 no responde.
+    """positions_get() can return None (MT5 IPC down), [] (no open
+    positions), or a list of positions. Today we treat None as [] silently
+    → CLOSE_FIRST can think nothing is open when MT5 is not responding.
     """
 
-    def test_lista_no_vacia(self):
-        # Una posicion ficticia (solo importa que sea iterable no vacio)
+    def test_non_empty_list(self):
+        # A dummy position (only matters that it is a non-empty iterable)
         assert _classify_position_pnls_query([1, 2, 3]) == "ok"
 
-    def test_lista_vacia(self):
+    def test_empty_list(self):
         assert _classify_position_pnls_query([]) == "empty"
 
-    def test_none_es_mt5_down(self):
-        # CRITICO: None significa que mt5.positions_get FALLO, no que
-        # no haya posiciones. Tratarlo como "empty" sin alertar es el bug.
+    def test_none_is_mt5_down(self):
+        # CRITICAL: None means mt5.positions_get FAILED, not that there
+        # are no positions. Treating it as "empty" without alerting is the bug.
         assert _classify_position_pnls_query(None) == "mt5_down"
 
-    def test_tuple_vacia_tambien_empty(self):
-        # MT5 puede devolver tuple a veces
+    def test_empty_tuple_is_also_empty(self):
+        # MT5 can sometimes return a tuple
         assert _classify_position_pnls_query(()) == "empty"
 
 

@@ -1,21 +1,21 @@
 """
-test_classifier.py — Suite de regresión para classifier._regex_classify_all.
+test_classifier.py — Regression suite for classifier._regex_classify_all.
 
-NO toca Gemini (eso requiere API key y red). Cubrimos solo el regex local
-que es la primera línea de clasificación y captura ~70-80% de los mensajes
-en producción.
+Does NOT touch Gemini (that requires an API key and network). We cover only the
+local regex, which is the first line of classification and captures ~70-80% of
+messages in production.
 
-Casos REALES capturados del journal de producción están marcados con # REAL.
+REAL cases captured from the production journal are marked with # REAL.
 
-Reglas que cubrimos (orden del classifier.py):
-  0. Pure levels announcement (TP/SL solo, sin verbo)         → INFORMATIONAL
-  1. SL a precio explícito ("move SL to X")                    → MOVE_SL_TO_PRICE
-  1b. Bare "SL X" sin verbo (contexto gestión)                 → MOVE_SL_TO_PRICE conf=0.80
-  2. SL a BE / risk-free / breakeven                           → MOVE_SL_TO_BE
+Rules covered (in classifier.py order):
+  0. Pure levels announcement (TP/SL alone, no verb)           → INFORMATIONAL
+  1. SL at an explicit price ("move SL to X")                  → MOVE_SL_TO_PRICE
+  1b. Bare "SL X" with no verb (management context)            → MOVE_SL_TO_PRICE conf=0.80
+  2. SL to BE / risk-free / breakeven                          → MOVE_SL_TO_BE
   3. "I am out at BE" / "closing here at BE"                   → CLOSE_ALL
   4. CLOSE_FIRST contextual (close first/early/oldest entries) → CLOSE_FIRST
-  5. "If you have one entry close it now"                      → CLOSE_ALL (si no CLOSE_FIRST antes)
-  6. Cierre total ("close all", "close trade", etc.)           → CLOSE_ALL
+  5. "If you have one entry close it now"                      → CLOSE_ALL (unless CLOSE_FIRST came first)
+  6. Full close ("close all", "close trade", etc.)             → CLOSE_ALL
   7. "Close TP1 here"                                          → CLOSE_AT_TP
   8. INFORMATIONAL — TP hits, SL hits, pips, etc.              → INFORMATIONAL
 """
@@ -40,14 +40,14 @@ def _action_names(text: str) -> list[str]:
 # ─── 0. Pure levels announcement ────────────────────────────────────────────
 
 class TestPureLevelsAnnouncement:
-    """Mensajes que son SOLO niveles (TP/SL valores) sin verbo de acción.
+    """Messages that are ONLY levels (TP/SL values) with no action verb.
 
-    El parser ya extrae los niveles por su lado. El classifier los marca
-    como INFORMATIONAL para que no se interpreten como acciones.
+    The parser already extracts the levels on its own. The classifier marks them
+    as INFORMATIONAL so they are not interpreted as actions.
     """
 
     def test_single_tp(self):
-        # Caso real del journal
+        # Real case from the journal
         actions = _actions("TP1 4705.50")
         assert len(actions) == 1
         assert actions[0]["action"] == "INFORMATIONAL"
@@ -55,7 +55,7 @@ class TestPureLevelsAnnouncement:
         assert actions[0].get("_reason") == "pure_levels_announcement"
 
     def test_multiple_tps_pipe(self):
-        # Caso real del journal
+        # Real case from the journal
         actions = _actions("TP1=4688.41 | TP2=4690.41 | TP3=4692.41")
         assert actions[0]["action"] == "INFORMATIONAL"
 
@@ -64,18 +64,18 @@ class TestPureLevelsAnnouncement:
         assert actions[0]["action"] == "INFORMATIONAL"
 
     def test_tp_with_sp_alias(self):
-        # SP es alias de SL en canal 2. Texto puro de niveles.
+        # SP is an alias for SL in Channel 2. Pure levels text.
         actions = _actions("TP1 4705.50 SP 4716.50")
         assert actions[0]["action"] == "INFORMATIONAL"
 
 
-# ─── 1. SL a precio explícito ───────────────────────────────────────────────
+# ─── 1. SL at an explicit price ─────────────────────────────────────────────
 
 class TestMoveSlToPrice:
     """Verbos: move/moving/change/changing/adjust/adjusting/set/setting/put/putting."""
 
     def test_move_sl_to_price(self):
-        # Caso real del journal
+        # Real case from the journal
         actions = _actions("I will adjust my stop loss to 4717")
         names = [a["action"] for a in actions]
         assert "MOVE_SL_TO_PRICE" in names
@@ -107,30 +107,30 @@ class TestMoveSlToPrice:
         assert sl_action["price"] == 4750.5
 
 
-# ─── 1b. Bare "SL X" en contexto gestión ────────────────────────────────────
+# ─── 1b. Bare "SL X" in management context ──────────────────────────────────
 
 class TestBareSlPrice:
-    """SL N solo, en contexto de gestión (sin verbo). Confianza 0.80."""
+    """SL N alone, in a management context (no verb). Confidence 0.80."""
 
     def test_bare_sl(self):
-        # Mensajes tipo "Sl edited" + "SL 4720" en separado deberían dispararse
+        # Messages like "Sl edited" + "SL 4720" separately should trigger
         actions = _actions("SL 4720")
         sl_action = next((a for a in actions if a["action"] == "MOVE_SL_TO_PRICE"), None)
-        # Bare SL debería estar como MOVE_SL_TO_PRICE con conf 0.80
-        # PERO si "SL hit" vino antes lo desestima
+        # Bare SL should appear as MOVE_SL_TO_PRICE with conf 0.80
+        # BUT if "SL hit" came first it is dismissed
         if sl_action:
             assert sl_action["confidence"] == 0.80
 
     def test_bare_sl_when_sl_hit_present_no_action(self):
-        # Si el mensaje ya menciona "SL hit", NO interpretar el número como
-        # nuevo SL. Es informativo.
+        # If the message already mentions "SL hit", do not interpret the number as
+        # a new SL. It is informational.
         actions = _actions("SL was hit at 4720")
-        # No debería haber MOVE_SL_TO_PRICE — el _NEG_SL_HIT lo bloquea
+        # There should be no MOVE_SL_TO_PRICE — _NEG_SL_HIT blocks it
         names = [a["action"] for a in actions]
         assert "MOVE_SL_TO_PRICE" not in names
 
 
-# ─── 2. SL a BE / breakeven / risk-free ─────────────────────────────────────
+# ─── 2. SL to BE / breakeven / risk-free ────────────────────────────────────
 
 class TestMoveSlToBe:
     def test_move_sl_to_be(self):
@@ -153,7 +153,7 @@ class TestMoveSlToBe:
         assert "MOVE_SL_TO_BE" in [a["action"] for a in actions]
 
     def test_risk_free(self):
-        # Caso real journal: "If you have lower entries keep them risk free"
+        # Real journal case: "If you have lower entries keep them risk free"
         actions = _actions("If you have lower entries keep them risk free.")
         assert "MOVE_SL_TO_BE" in [a["action"] for a in actions]
 
@@ -186,7 +186,7 @@ class TestOutAtBe:
 
 class TestCloseFirst:
     def test_close_first_entries(self):
-        # Caso real journal: "close your first entries now"
+        # Real journal case: "close your first entries now"
         actions = _actions("Close your first entries now")
         assert "CLOSE_FIRST" in [a["action"] for a in actions]
         cf = next(a for a in actions if a["action"] == "CLOSE_FIRST")
@@ -215,7 +215,7 @@ class TestCloseFirst:
         assert "MOVE_SL_TO_PRICE" in names
 
     def test_close_first_does_not_emit_close_all(self):
-        # Cuando CLOSE_FIRST dispara, regla 6 (CLOSE_ALL) NO debe añadir.
+        # When CLOSE_FIRST triggers, rule 6 (CLOSE_ALL) must not add it.
         actions = _actions("Close your first entries now")
         names = [a["action"] for a in actions]
         assert "CLOSE_FIRST" in names
@@ -223,11 +223,11 @@ class TestCloseFirst:
 
     # ── Plural vs singular (commit 2026-05-14, double_market support) ──
     def test_close_first_entries_marks_plural(self):
-        """'first entries' (plural) → is_plural=True. Con doble_market activo
-        el listener cierra TODAS las markets (Pos A + Pos B), no solo 1.
+        """'first entries' (plural) → is_plural=True. With double_market enabled,
+        the listener closes ALL markets (Pos A + Pos B), not just 1.
 
-        Caso real canal2_12347: trader dijo 'close your first entries' (plural)
-        pero bot cerro solo 1 de 2 markets — degradacion de estrategia.
+        Real case canal2_12347: trader said 'close your first entries' (plural)
+        but the bot closed only 1 of 2 markets — strategy degradation.
         """
         actions = _actions("Close your first entries now")
         cf = next(a for a in actions if a["action"] == "CLOSE_FIRST")
@@ -235,8 +235,8 @@ class TestCloseFirst:
         assert cf["_reason"] == "close_first_contextual_plural"
 
     def test_close_first_entry_marks_singular(self):
-        """'first entry' (singular) → is_plural=False. Logica legacy
-        (cerrar mitad peor por P&L) se mantiene."""
+        """'first entry' (singular) → is_plural=False. Legacy logic
+        (closing half, worse by P&L) is preserved."""
         actions = _actions("Close the first entry")
         cf = next(a for a in actions if a["action"] == "CLOSE_FIRST")
         assert cf.get("is_plural") is False
@@ -248,7 +248,7 @@ class TestCloseFirst:
         assert cf.get("is_plural") is True
 
     def test_close_first_and_move_marks_singular(self):
-        """Compound 'close first and move SL' es singular por convencion."""
+        """Compound 'close first and move SL' is singular by convention."""
         actions = _actions("Close first and move SL to 4700")
         cf = next(a for a in actions if a["action"] == "CLOSE_FIRST")
         assert cf.get("is_plural") is False
@@ -258,7 +258,7 @@ class TestCloseFirst:
 
 class TestSingleEntryClose:
     def test_one_entry_close(self):
-        # Frase típica que el canal añade para clientes con una sola entrada
+        # Typical phrase the channel adds for clients with a single entry
         actions = _actions("If you have one entry close it now")
         assert "CLOSE_ALL" in [a["action"] for a in actions]
 
@@ -267,7 +267,7 @@ class TestSingleEntryClose:
         assert "CLOSE_ALL" in [a["action"] for a in actions]
 
 
-# ─── 6. CLOSE_ALL genérico ──────────────────────────────────────────────────
+# ─── 6. Generic CLOSE_ALL ───────────────────────────────────────────────────
 
 class TestCloseAll:
     def test_close_all(self):
@@ -314,10 +314,10 @@ class TestCloseAtTp:
 # ─── 8. INFORMATIONAL fallback ──────────────────────────────────────────────
 
 class TestInformationalFallback:
-    """Mensajes que NO son acción pero matchean patrones info → INFORMATIONAL."""
+    """Messages that are NOT actions but match info patterns → INFORMATIONAL."""
 
     def test_tp1_hit(self):
-        # Caso real del journal
+        # Real case from the journal
         actions = _actions("TP1 hit")
         assert actions[0]["action"] == "INFORMATIONAL"
         assert actions[0]["confidence"] == 0.90
@@ -344,9 +344,9 @@ class TestInformationalFallback:
         "stop loss already hit",
     ])
     def test_sl_hit_variants_covered(self, text):
-        # Casos cubiertos por el regex info actual.
+        # Cases covered by the current info regex.
         actions = _actions(text)
-        assert actions, f"esperado info para {text!r}, regex devolvio []"
+        assert actions, f"expected info for {text!r}, regex returned []"
         assert actions[0]["action"] == "INFORMATIONAL"
 
     @pytest.mark.parametrize("text", [
@@ -354,17 +354,17 @@ class TestInformationalFallback:
         "stop loss triggered",
     ])
     def test_sl_hit_variants_NOT_covered_by_regex(self, text):
-        # GAP CONOCIDO: el regex info para "stop loss" solo cubre "hit"
-        # (no "reached" / "triggered"). En cambio para "SL" sí cubre ambos.
-        # Asimetría documentada — estos mensajes pasarían a Gemini fallback
-        # que probablemente los clasifica bien como INFORMATIONAL.
-        # Si en algún momento se arregla el regex (añadir "reached|triggered"
-        # tras "stop loss"), este test FALLA y deberá moverse a la lista
-        # _covered de arriba.
+        # KNOWN GAP: the info regex for "stop loss" only covers "hit"
+        # (not "reached" / "triggered"). For "SL", however, it covers both.
+        # Documented asymmetry — these messages fall through to Gemini
+        # which probably classifies them correctly as INFORMATIONAL.
+        # If the regex is ever fixed (adding "reached|triggered"
+        # after "stop loss"), this test FAILS and must be moved to the
+        # _covered list above.
         actions = _actions(text)
         assert actions == [], (
-            f"REGRESION: {text!r} ahora SI lo cubre el regex local. "
-            "Mover a test_sl_hit_variants_covered y borrar este test."
+            f"REGRESSION: {text!r} is now covered by the local regex. "
+            "Move it to test_sl_hit_variants_covered and delete this test."
         )
 
     def test_pips_secured(self):
@@ -384,10 +384,10 @@ class TestInformationalFallback:
         assert actions[0]["action"] == "INFORMATIONAL"
 
 
-# ─── Casos compuestos (mensaje con múltiples acciones) ──────────────────────
+# ─── Compound cases (message with multiple actions) ─────────────────────────
 
 class TestCompoundMessages:
-    """Mensajes con varias acciones en un solo texto."""
+    """Messages with several actions in a single text."""
 
     def test_close_first_and_move_sl(self):
         actions = _actions("Close first and move SL to 4700")
@@ -396,30 +396,30 @@ class TestCompoundMessages:
         assert "MOVE_SL_TO_PRICE" in names
 
     def test_real_protect_capital(self):
-        # Caso real del journal — texto del canal canal2
+        # Real case from the journal — canal2 channel text
         text = "To protect your capital close your first entries now."
         actions = _actions(text)
         names = [a["action"] for a in actions]
-        # Debería disparar CLOSE_FIRST
+        # Should trigger CLOSE_FIRST
         assert "CLOSE_FIRST" in names
 
     def test_real_risk_free_with_close_first(self):
-        # Caso real journal: combina CLOSE_FIRST + risk-free (BE)
+        # Real journal case: combines CLOSE_FIRST + risk-free (BE)
         text = (
             "To protect your capital close your first entries now. \n\n"
             "If you have lower entries keep them risk free."
         )
         actions = _actions(text)
         names = [a["action"] for a in actions]
-        assert "MOVE_SL_TO_BE" in names      # por "risk free"
-        assert "CLOSE_FIRST" in names         # por "close your first entries"
+        assert "MOVE_SL_TO_BE" in names      # for "risk free"
+        assert "CLOSE_FIRST" in names         # for "close your first entries"
 
 
-# ─── Casos vacíos / nulos ──────────────────────────────────────────────────
+# ─── Empty / null cases ────────────────────────────────────────────────────
 
 class TestEdgeCases:
     def test_empty_text(self):
-        # classify_one no _regex_classify_all (que asume texto truthy)
+        # classify_one, unlike _regex_classify_all (which assumes truthy text)
         result = classify_one("")
         assert result["action"] == "INFORMATIONAL"
 
@@ -428,33 +428,33 @@ class TestEdgeCases:
         assert result["action"] == "INFORMATIONAL"
 
     def test_unrelated_text(self):
-        # Texto que no matchea NADA → lista vacía (sin INFORMATIONAL)
+        # Text that matches NOTHING → empty list (no INFORMATIONAL)
         actions = _actions("hola buenos dias")
-        # _regex_classify_all NO añade INFORMATIONAL a textos sin patron info
-        # devuelve lista vacía → fallback a Gemini en classify()
+        # _regex_classify_all does NOT add INFORMATIONAL to text without an info pattern
+        # returns an empty list → fallback to Gemini in classify()
         assert actions == []
 
     def test_classify_one_unrelated_returns_info(self):
-        # classify_one tiene un fallback final a INFORMATIONAL
-        # PERO solo si Gemini no se llama (porque sin API mock crashearia).
-        # Aquí lo invocamos directamente sobre regex con texto irrelevante;
-        # como _regex_classify_all devuelve [], classify_one() llamaria a
-        # Gemini. Como no queremos llamar Gemini en tests, lo skipeamos.
-        # (Se cubre indirectamente al testear _regex_classify_all)
+        # classify_one has a final fallback to INFORMATIONAL
+        # BUT only if Gemini is not called (without an API mock it would crash).
+        # Here we invoke it directly on the regex with irrelevant text;
+        # since _regex_classify_all returns [], classify_one() would call
+        # Gemini. Since we do not want to call Gemini in tests, we skip it.
+        # (It is covered indirectly when testing _regex_classify_all)
         pytest.skip("requires Gemini mock — covered by Gemini-specific tests later")
 
 
 # ─── classify_async — fix C1 ────────────────────────────────────────────────
 
 class TestClassifyAsync:
-    """Version async de classify para no bloquear el event loop con Gemini."""
+    """Async version of classify so Gemini does not block the event loop."""
 
     @pytest.mark.asyncio
     async def test_async_regex_match_no_gemini(self):
-        # Si regex matchea, classify_async devuelve sin tocar Gemini
-        # (sin overhead de asyncio.to_thread). Verificamos paridad con sync.
+        # If the regex matches, classify_async returns without touching Gemini
+        # (no asyncio.to_thread overhead). We verify parity with sync.
         result = await classify_async("Move SL to 4750")
-        assert result, "esperaba al menos 1 accion"
+        assert result, "expected at least 1 action"
         names = [a["action"] for a in result]
         assert "MOVE_SL_TO_PRICE" in names
 
@@ -470,28 +470,28 @@ class TestClassifyAsync:
 
     @pytest.mark.asyncio
     async def test_async_does_not_block_event_loop(self, monkeypatch):
-        """REGRESION C1: classify_async debe envolver Gemini en to_thread.
+        """REGRESSION C1: classify_async must wrap Gemini in to_thread.
 
-        Mockeamos _gemini_classify para simular bloqueo de 0.5s y verificamos
-        que durante ese tiempo otra task asyncio puede correr en paralelo
-        (lo que demuestra que NO bloqueo el event loop).
+        We mock _gemini_classify to simulate a 0.5s block and verify
+        that another asyncio task can run in parallel during that time
+        (which shows the event loop is NOT blocked).
         """
         import time as _time
         from classifier import _gemini_classify
 
         def slow_gemini(text, signal=None, max_retries=3, base_wait=2.0):
-            # Bloquea 0.5s sintetico (Gemini real puede tardar mucho mas).
+            # Blocks for a synthetic 0.5s (real Gemini can take much longer).
             _time.sleep(0.5)
             return [{"action": "INFORMATIONAL", "price": None, "confidence": 1.0}]
 
         monkeypatch.setattr("classifier._gemini_classify", slow_gemini)
 
-        # Texto que NO matchea regex -> obliga a llamar Gemini
+        # Text that does NOT match the regex -> forces a Gemini call
         unrelated = "completely unrelated text that no regex catches"
 
-        # Lanzar classify_async y verificar que durante su espera otra task
-        # puede correr en paralelo. Si bloquease el loop, el sleep concurrente
-        # no avanzaria hasta que Gemini termine.
+        # Launch classify_async and verify that another task can run
+        # in parallel while it waits. If the loop were blocked, the concurrent
+        # sleep would not advance until Gemini finished.
         concurrent_ran = []
 
         async def concurrent_task():
@@ -505,13 +505,13 @@ class TestClassifyAsync:
         )
         elapsed = _time.monotonic() - start
 
-        # concurrent_task tardo 0.1s. classify_async tarda 0.5s. Total deberia
-        # ser ~0.5s (paralelo), no ~0.6s (serie). Damos margen amplio.
+        # concurrent_task took 0.1s. classify_async takes 0.5s. Total should
+        # be ~0.5s (parallel), not ~0.6s (serial). We allow a wide margin.
         assert elapsed < 0.7, (
-            f"REGRESION C1: classify_async parece estar bloqueando el event "
-            f"loop. Total {elapsed:.2f}s, esperado <0.7s con concurrencia."
+            f"REGRESSION C1: classify_async appears to be blocking the event "
+            f"loop. Total {elapsed:.2f}s, expected <0.7s with concurrency."
         )
         assert concurrent_ran == ["yes"]
-        # Sanity check del resultado
+        # Sanity check of the result
         actions, _ = results
         assert actions[0]["action"] == "INFORMATIONAL"

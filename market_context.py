@@ -1,13 +1,13 @@
-"""market_context.py — snapshot de mercado al recibir una señal.
+"""market_context.py — market snapshot when a signal is received.
 
-Capturado en el handler de entrada para que cada trade del ledger lleve
-el contexto al abrirse (ATR M5×14, rango reciente 5m, precio actual).
-Permite al análisis posterior separar fallos de EJECUCIÓN del bot vs
-REGIMEN de mercado adverso. Sin esto, "trade X perdió" no distingue
-entre "el bot ejecutó mal" y "el oro se volvió loco en ese momento".
+Captured in the entry handler so every ledger trade carries
+the context at opening (ATR M5×14, recent 5m range, current price).
+This lets later analysis separate bot EXECUTION failures from an
+adverse market REGIME. Without this, "trade X lost" cannot distinguish
+between "the bot executed badly" and "gold went crazy at that moment".
 
-DEFENSIVO: si MT5 está desconectado o algo falla, devuelve None. El
-caller registra contexto null y la apertura sigue su curso.
+DEFENSIVE: if MT5 is disconnected or something fails, returns None. The
+caller records a null context and the opening proceeds as usual.
 
 Spec: docs/superpowers/specs/2026-05-19-registro-anomalias-design.md
 Plan: docs/superpowers/plans/2026-05-19-registro-anomalias.md (T4)
@@ -17,28 +17,28 @@ from typing import Optional
 import MetaTrader5 as mt5
 
 
-# MT5 timeframe constants no son enums limpios — el valor 5 corresponde
-# a TIMEFRAME_M5. Lo extraemos por nombre con fallback al numero literal
-# para no romper si la enum cambia de import path.
+# MT5 timeframe constants are not clean enums — the value 5 corresponds
+# to TIMEFRAME_M5. We extract it by name with a fallback to the literal number
+# so it does not break if the enum changes its import path.
 _TF_M5 = getattr(mt5, "TIMEFRAME_M5", 5)
 
 
 def compute_market_context(symbol: str) -> Optional[dict]:
     """Snapshot {atr_m5_14, recent_5m_range, current_price_at_signal}.
 
-    ATR simplificado a media de (high-low) sobre las últimas 14 barras M5
-    — suficiente para clasificar régimen de volatilidad sin la complejidad
-    del True Range con close anterior. Para análisis cualitativo de
-    "volatilidad alta vs baja" es equivalente.
+    Simplified ATR as the average of (high-low) over the last 14 M5 bars
+    — sufficient to classify the volatility regime without the complexity
+    of True Range with the previous close. For qualitative analysis of
+    "high vs low volatility" it is equivalent.
 
-    Devuelve None si MT5 está desconectado, no devuelve barras, o falla
-    cualquier excepción inesperada.
+    Returns None if MT5 is disconnected, returns no bars, or any
+    unexpected exception occurs.
     """
     try:
         bars = mt5.copy_rates_from_pos(symbol, _TF_M5, 0, 14)
         if not bars:
             return None
-        # Lista o array NumPy — len() funciona en ambos.
+        # List or NumPy array — len() works for both.
         if len(bars) < 2:
             return None
 
@@ -46,9 +46,9 @@ def compute_market_context(symbol: str) -> Optional[dict]:
         last = bars[-1]
         recent_range = [round(last.low, 2), round(last.high, 2)]
 
-        # Precio actual: mid bid/ask. Si el tick falla, devolvemos None
-        # SOLO en current_price (no en todo el ctx) — ATR + range siguen
-        # siendo útiles para el análisis.
+        # Current price: bid/ask midpoint. If the tick fails, we return None
+        # ONLY for current_price (not for the whole ctx) — ATR + range are still
+        # useful for analysis.
         cur = None
         try:
             tick = mt5.symbol_info_tick(symbol)

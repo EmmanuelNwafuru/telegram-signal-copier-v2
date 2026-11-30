@@ -1,4 +1,4 @@
-"""Lista las últimas señales de cada canal (lectura simple del parquet)."""
+"""Lists the latest signals from each channel (simple parquet read)."""
 import sys
 import pandas as pd
 from pathlib import Path
@@ -13,10 +13,10 @@ for canal in ("canal1", "canal2"):
     df["dt"] = pd.to_datetime(df["dt"], utc=True)
     df = df.sort_values("dt", ascending=False).head(8)
 
-    print(f"\n{'='*90}\n  {canal.upper()} — últimas 8 señales\n{'='*90}")
+    print(f"\n{'='*90}\n  {canal.upper()} — last 8 signals\n{'='*90}")
     for _, r in df.iterrows():
         rng = (f"{r['range_low']:.2f}-{r['range_high']:.2f}"
-               if pd.notna(r['range_low']) else "sin rango")
+               if pd.notna(r['range_low']) else "no range")
         entry = f"{r['entry']:.2f}" if pd.notna(r['entry']) else "—"
         tps = [f"{r[f'tp{i}']:.2f}" for i in range(1, 6) if pd.notna(r[f'tp{i}'])]
         print(f"  {r['dt']} {r['direction']:4s}  entry={entry:>8s}  range={rng:>16s}  "

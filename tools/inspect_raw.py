@@ -1,13 +1,13 @@
 """
-inspect_raw.py — Inspecciona la ESTRUCTURA cruda del JSON para detectar
-                 patrones que no estamos extrayendo.
+inspect_raw.py — Inspects the RAW STRUCTURE of the JSON to detect
+                 patterns we are not extracting.
 
-Mira:
-- Ediciones de mensajes (¿cuántas, qué cambia?)
-- Texto completo de replies (¿hay palabras clave que estoy ignorando?)
-- Mensajes "tipo señal" que no encajan en el parser actual
-- Formatos especiales (forwards, multimedia, encuestas)
-- Mensajes raros del canal que no son señales (anuncios, recaps)
+Looks at:
+- Message edits (how many, what changes?)
+- Full text of replies (are there keywords I am ignoring?)
+- "Signal-like" messages that do not fit the current parser
+- Special formats (forwards, media, polls)
+- Odd channel messages that are not signals (announcements, recaps)
 """
 
 import json
@@ -48,15 +48,15 @@ def main():
     canal1 = next((c for c in chats if c.get("id") == CANAL_1_ID), None)
     canal2 = next((c for c in chats if c.get("id") == CANAL_2_ID), None)
 
-    for name, canal in [("CANAL 1", canal1), ("CANAL 2", canal2)]:
+    for name, canal in [("CHANNEL 1", canal1), ("CHANNEL 2", canal2)]:
         if not canal:
             continue
         msgs = canal.get("messages", [])
         print(f"\n{'='*70}")
-        print(f"  {name} — {len(msgs)} mensajes brutos")
+        print(f"  {name} — {len(msgs)} raw messages")
         print(f"{'='*70}\n")
 
-        # 1. Tipos de mensaje
+        # 1. Message types
         types = Counter()
         with_edit = 0
         with_reply = 0
@@ -88,17 +88,17 @@ def main():
             elif len(txt) <= 4 and not any(c.isalnum() for c in txt):
                 only_emoji += 1
 
-        print(f"  Tipos: {dict(types)}")
-        print(f"  Editados: {with_edit}")
-        print(f"  Con reply_to: {with_reply}")
-        print(f"  Con media: {with_media}")
+        print(f"  Types: {dict(types)}")
+        print(f"  Edited: {with_edit}")
+        print(f"  With reply_to: {with_reply}")
+        print(f"  With media: {with_media}")
         print(f"  Stickers: {with_sticker}")
-        print(f"  Fotos: {with_photo}")
+        print(f"  Photos: {with_photo}")
         print(f"  Forwards: {with_forward}")
-        print(f"  Vacíos / solo emoji: {empty} / {only_emoji}")
+        print(f"  Empty / emoji-only: {empty} / {only_emoji}")
 
-        # 2. Palabras clave en los mensajes (top 50)
-        print(f"\n  Top 30 palabras clave (>=4 chars, en mayúsculas):")
+        # 2. Keywords in messages (top 50)
+        print(f"\n  Top 30 keywords (>=4 chars, uppercase):")
         words = Counter()
         for m in msgs:
             txt = extract_text(m.get("text", "")).upper()
@@ -109,15 +109,15 @@ def main():
         for w, c in words.most_common(30):
             print(f"    {w:20s} {c}")
 
-        # 3. Buscar patrones de mensajes "raros" (no señal, no reply de TP)
-        print(f"\n  Mensajes que NO son señal estándar (muestra de 10):")
+        # 3. Look for "odd" message patterns (not a signal, not a TP reply)
+        print(f"\n  Messages that are NOT standard signals (sample of 10):")
         non_signals = []
         for m in msgs:
             txt = extract_text(m.get("text", "")).strip()
             if not txt:
                 continue
             t_upper = txt.upper()
-            # No es señal estándar si:
+            # Not a standard signal if:
             is_signal = ("BUY NOW" in t_upper or "SELL NOW" in t_upper or
                         "BUY GOLD" in t_upper or "SELL GOLD" in t_upper)
             is_tp_reply = ("TP" in t_upper and ("HIT" in t_upper or "✅" in txt or "PIPS" in t_upper))
@@ -139,8 +139,8 @@ def main():
             preview = txt.replace("\n", " | ")[:150]
             print(f"    • {preview}")
 
-        # 4. Ediciones: ver qué cambia
-        print(f"\n  Ediciones en mensajes (5 muestras):")
+        # 4. Edits: see what changes
+        print(f"\n  Message edits (5 samples):")
         edits_shown = 0
         for m in msgs:
             if "edited" not in m or edits_shown >= 5:
@@ -148,7 +148,7 @@ def main():
             txt = extract_text(m.get("text", "")).strip()
             if not txt or len(txt) > 300:
                 continue
-            print(f"    Mensaje {m.get('id')} (editado en {m['edited']}):")
+            print(f"    Message {m.get('id')} (edited at {m['edited']}):")
             print(f"      {txt[:200]}")
             edits_shown += 1
 

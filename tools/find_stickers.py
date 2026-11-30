@@ -1,7 +1,7 @@
 """
-Identifica automáticamente qué sticker es BUY y cuál es SELL
-mirando el mensaje de texto que llega tras cada sticker.
-Actualiza el .env directamente.
+Automatically identifies which sticker is BUY and which is SELL
+by looking at the text message that follows each sticker.
+Updates the .env file directly.
 """
 import asyncio
 from telethon import TelegramClient
@@ -18,13 +18,13 @@ async def main():
     client = TelegramClient("signal_session", API_ID, API_HASH)
     await client.connect()
 
-    print("\nAnalizando historial de Canal 1...\n")
+    print("\nAnalyzing Channel 1 history...\n")
 
-    # Carga todos los mensajes (más antiguo primero para analizar secuencia)
+    # Load all messages (oldest first to analyze the sequence)
     messages = []
     async for msg in client.iter_messages(CANAL_1_ID, limit=300):
         messages.append(msg)
-    messages.reverse()  # cronológico
+    messages.reverse()  # chronological
 
     sticker_direction = {}  # {sticker_id: "BUY" | "SELL"}
 
@@ -35,7 +35,7 @@ async def main():
         if sid in sticker_direction:
             continue
 
-        # Busca en los siguientes 5 mensajes el texto de seguimiento
+        # Look for follow-up text in the next 5 messages
         for j in range(i + 1, min(i + 6, len(messages))):
             text = (messages[j].text or "").upper()
             if "BUY GOLD NOW" in text or "BUY GOLD" in text:
@@ -45,7 +45,7 @@ async def main():
                 sticker_direction[sid] = "SELL"
                 break
 
-    print("Resultado:")
+    print("Result:")
     buy_id = sell_id = None
     for sid, direction in sticker_direction.items():
         print(f"  {direction}: {sid}")
@@ -57,11 +57,11 @@ async def main():
     if buy_id and sell_id:
         set_key(ENV_FILE, "CANAL1_BUY_STICKER_ID",  str(buy_id))
         set_key(ENV_FILE, "CANAL1_SELL_STICKER_ID", str(sell_id))
-        print("\n✓ .env actualizado automáticamente.")
-        print("  Reinicia el bot para que Canal 1 quede operativo.")
+        print("\n✓ .env updated automatically.")
+        print("  Restart the bot so Channel 1 becomes operational.")
     else:
-        print("\n⚠ No se pudo determinar la dirección de algún sticker.")
-        print("  Revisa el historial manualmente.")
+        print("\n⚠ Could not determine the direction of some sticker.")
+        print("  Review the history manually.")
 
     await client.disconnect()
 

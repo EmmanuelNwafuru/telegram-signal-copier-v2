@@ -1,25 +1,25 @@
 """
-run_bot_watch.py — Wrapper que lanza el bot y lo reinicia al detectar
-commits nuevos en `origin/main`.
+run_bot_watch.py — Wrapper that launches the bot and restarts it when new
+commits are detected on `origin/main`.
 
-Uso:
+Usage:
     python tools/run_bot_watch.py
 
-Funcionamiento:
-  1. Lanza `python main.py` como subproceso.
-  2. Cada 60s hace `git fetch` y compara HEAD local vs origin/main.
-  3. Si hay commits nuevos:
-       - Para el bot (SIGTERM, espera 10s, SIGKILL si no responde).
-       - Hace `git pull --ff-only`.
-       - Vuelve a lanzar el bot.
-  4. Si el bot termina inesperadamente, lo relanza tras 5s.
+How it works:
+  1. Launches `python main.py` as a subprocess.
+  2. Every 60s runs `git fetch` and compares local HEAD vs origin/main.
+  3. If there are new commits:
+       - Stops the bot (SIGTERM, waits 10s, SIGKILL if unresponsive).
+       - Runs `git pull --ff-only`.
+       - Relaunches the bot.
+  4. If the bot exits unexpectedly, relaunches it after 5s.
 
-Por qué: la sesión 2026-05-06 dejó al bot corriendo todo el día con
-código pre-f985140 porque nadie lo reinició tras el pull. Estos commits
-incluían fixes de bloqueo del event loop. Resultado: 115min congelado +
-13 señales perdidas + 1 posición huérfana sin SL/TP.
+Why: the 2026-05-06 session left the bot running all day with pre-f985140
+code because nobody restarted it after the pull. Those commits included
+event-loop blocking fixes. Result: 115min frozen + 13 missed signals +
+1 orphaned position without SL/TP.
 
-Detener el wrapper: Ctrl+C (cierra el bot también).
+Stop the wrapper: Ctrl+C (also shuts down the bot).
 """
 
 import os
@@ -29,8 +29,8 @@ import sys
 import time
 from pathlib import Path
 
-# Forzar UTF-8 en stdout/stderr para no crashear con caracteres no-ASCII
-# cuando la consola de Windows usa cp1252 (u otro codec estrecho).
+# Force UTF-8 on stdout/stderr to avoid crashing on non-ASCII characters
+# when the Windows console uses cp1252 (or another narrow codec).
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 if hasattr(sys.stderr, "reconfigure"):
@@ -38,9 +38,9 @@ if hasattr(sys.stderr, "reconfigure"):
 
 REPO_DIR = Path(__file__).resolve().parent.parent
 MAIN_PY  = REPO_DIR / "main.py"
-POLL_SEC = 60   # cada cuánto comprobar commits nuevos
-RESTART_GRACE_SEC = 10  # tiempo para SIGTERM antes de SIGKILL
-RELAUNCH_DELAY_SEC = 5  # espera entre fin del bot y relanzamiento
+POLL_SEC = 60   # how often to check for new commits
+RESTART_GRACE_SEC = 10  # time to wait after SIGTERM before SIGKILL
+RELAUNCH_DELAY_SEC = 5  # delay between bot exit and relaunch
 
 
 def _git(*args: str, capture: bool = True) -> subprocess.CompletedProcess:
@@ -58,9 +58,9 @@ def _remote_head() -> str:
 
 
 def _spawn_bot() -> subprocess.Popen:
-    print(f"[Watch] Lanzando bot: python {MAIN_PY}", flush=True)
-    # Usamos el mismo intérprete que ejecuta este script.
-    # creationflags en Windows para poder mandar Ctrl-Break al subproceso.
+    print(f"[Watch] Launching bot: python {MAIN_PY}", flush=True)
+    # Use the same interpreter that runs this script.
+    # creationflags on Windows to be able to send Ctrl-Break to the subprocess.
     kwargs = {}
     if sys.platform == "win32":
         kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
@@ -69,36 +69,36 @@ def _spawn_bot() -> subprocess.Popen:
 
 def _stop_bot(proc: subprocess.Popen) -> None:
     if proc.poll() is not None:
-        return  # ya terminó
-    print("[Watch] Parando bot...", flush=True)
+        return  # already exited
+    print("[Watch] Stopping bot...", flush=True)
     try:
         if sys.platform == "win32":
-            # Ctrl-Break es la forma "amable" en Windows para process groups
+            # Ctrl-Break is the "polite" way to stop process groups on Windows
             proc.send_signal(signal.CTRL_BREAK_EVENT)
         else:
             proc.terminate()
     except Exception as e:
-        print(f"[Watch] Error mandando señal: {e}", flush=True)
+        print(f"[Watch] Error sending signal: {e}", flush=True)
 
     try:
         proc.wait(timeout=RESTART_GRACE_SEC)
-        print("[Watch] Bot terminó limpiamente.", flush=True)
+        print("[Watch] Bot exited cleanly.", flush=True)
     except subprocess.TimeoutExpired:
-        print(f"[Watch] Bot no respondió en {RESTART_GRACE_SEC}s, kill.", flush=True)
+        print(f"[Watch] Bot did not respond in {RESTART_GRACE_SEC}s, killing.", flush=True)
         proc.kill()
         proc.wait()
 
 
 def _regenerate_ledger() -> None:
-    """Ejecuta reconcile.py para regenerar data/ledger.jsonl.
+    """Runs reconcile.py to regenerate data/ledger.jsonl.
 
-    El ledger cruza el journal del bot con el historial de MT5 y produce
-    la FUENTE DE VERDAD reconciliada (1 fila/trade, P&L verificado). Se
-    regenera antes de cada push para que la sesion subida a GitHub lleve
-    el ledger ya hecho, listo para auditar sin trabajo manual.
+    The ledger cross-references the bot's journal with MT5 history and produces
+    the reconciled SOURCE OF TRUTH (1 row per trade, verified P&L). It is
+    regenerated before every push so the session uploaded to GitHub already
+    includes the ledger, ready to audit with no manual work.
 
-    El bot esta parado cuando esto corre (push_session_data se llama tras
-    parar/reiniciar) → MT5 esta libre. Best-effort: si falla, log y sigue.
+    The bot is stopped when this runs (push_session_data is called after
+    stopping/restarting) → MT5 is free. Best-effort: on failure, log and continue.
     """
     try:
         rec = subprocess.run(
@@ -106,23 +106,23 @@ def _regenerate_ledger() -> None:
             cwd=REPO_DIR, capture_output=True, text=True, timeout=180,
         )
         if rec.returncode == 0:
-            print("[Watch] ledger reconciliado regenerado.", flush=True)
+            print("[Watch] reconciled ledger regenerated.", flush=True)
         else:
-            print(f"[Watch] reconcile.py fallo (rc={rec.returncode}): "
+            print(f"[Watch] reconcile.py failed (rc={rec.returncode}): "
                   f"{(rec.stderr or '')[:200]}", flush=True)
     except Exception as e:
-        print(f"[Watch] error ejecutando reconcile.py: {e}", flush=True)
+        print(f"[Watch] error running reconcile.py: {e}", flush=True)
 
 
 def _push_session_data() -> None:
-    """Sube data/trade_events.jsonl + ledger + journal a GitHub si hay cambios.
+    """Uploads data/trade_events.jsonl + ledger + journal to GitHub if changed.
 
-    Replica el comportamiento del run_bot.bat original (que solo se ejecutaba
-    al cerrar el bot). Con el watcher el bot puede vivir días sin parar, así
-    que sin esto los logs no se subirían y no podríamos analizar la sesión.
-    Llamamos a esta función después de cada parada/reinicio del bot.
+    Replicates the behavior of the original run_bot.bat (which only ran when
+    the bot exited). With the watcher the bot can run for days without stopping,
+    so without this the logs would never be uploaded and we could not analyze
+    the session. We call this function after every bot stop/restart.
 
-    Antes de subir, regenera el ledger reconciliado (reconcile.py).
+    Before uploading, regenerates the reconciled ledger (reconcile.py).
     """
     _regenerate_ledger()
     files = [
@@ -134,43 +134,43 @@ def _push_session_data() -> None:
     ]
     try:
         for f in files:
-            _git("add", "-f", f)  # -f por si data/ esta en .gitignore
-        # Nada que commitear?
+            _git("add", "-f", f)  # -f in case data/ is in .gitignore
+        # Nothing to commit?
         diff = _git("diff", "--cached", "--quiet")
         if diff.returncode == 0:
-            return  # sin cambios
+            return  # no changes
 
         from datetime import datetime
         ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        msg = _git("commit", "-m", f"data: sesion {ts}")
+        msg = _git("commit", "-m", f"data: session {ts}")
         if msg.returncode != 0:
-            print(f"[Watch] git commit falló: {msg.stderr}", flush=True)
+            print(f"[Watch] git commit failed: {msg.stderr}", flush=True)
             return
-        # Pull --rebase antes del push: si el repo remoto avanzó (e.g. fix
-        # nuevo), rebasamos los datos sobre el código nuevo en vez de
-        # rechazar con non-fast-forward.
+        # Pull --rebase before the push: if the remote repo advanced (e.g. a new
+        # fix), rebase our data onto the new code instead of being rejected
+        # with a non-fast-forward error.
         _git("pull", "--rebase", "origin", "main")
         push = _git("push", "origin", "main")
         if push.returncode != 0:
-            print(f"[Watch] git push falló: {push.stderr}", flush=True)
+            print(f"[Watch] git push failed: {push.stderr}", flush=True)
         else:
-            print(f"[Watch] datos de sesión subidos a GitHub.", flush=True)
+            print(f"[Watch] session data uploaded to GitHub.", flush=True)
     except Exception as e:
         print(f"[Watch] _push_session_data error: {e}", flush=True)
 
 
 def main() -> int:
     if not MAIN_PY.exists():
-        print(f"[Watch] No encuentro {MAIN_PY}", flush=True)
+        print(f"[Watch] Cannot find {MAIN_PY}", flush=True)
         return 1
 
-    # Fetch inicial para tener referencia clara del remoto
+    # Initial fetch to get a clear reference of the remote
     _git("fetch", "origin", "main")
     last_local  = _local_head()
     last_remote = _remote_head()
     print(f"[Watch] HEAD local={last_local[:8]} remote={last_remote[:8]}", flush=True)
     if last_local != last_remote:
-        print("[Watch] El local está desfasado — pull antes de arrancar.", flush=True)
+        print("[Watch] Local is out of date — pull before starting.", flush=True)
         _git("pull", "--ff-only", capture=False)
         last_local = _local_head()
 
@@ -179,38 +179,38 @@ def main() -> int:
 
     try:
         while True:
-            # Si el bot murió inesperadamente, relanzar
+            # If the bot died unexpectedly, relaunch it
             if proc.poll() is not None:
-                print(f"[Watch] Bot terminó con código {proc.returncode}. "
-                      f"Relanzo en {RELAUNCH_DELAY_SEC}s.", flush=True)
-                _push_session_data()  # sube datos antes de relanzar
+                print(f"[Watch] Bot exited with code {proc.returncode}. "
+                      f"Relaunching in {RELAUNCH_DELAY_SEC}s.", flush=True)
+                _push_session_data()  # upload data before relaunching
                 time.sleep(RELAUNCH_DELAY_SEC)
                 proc = _spawn_bot()
                 continue
 
-            # Cada POLL_SEC comprobar commits nuevos
+            # Every POLL_SEC seconds, check for new commits
             now = time.time()
             if now - last_check >= POLL_SEC:
                 last_check = now
                 _git("fetch", "origin", "main")
                 remote = _remote_head()
                 if remote != last_remote:
-                    print(f"[Watch] Commit nuevo detectado: {last_remote[:8]} -> "
-                          f"{remote[:8]}. Reinicio.", flush=True)
+                    print(f"[Watch] New commit detected: {last_remote[:8]} -> "
+                          f"{remote[:8]}. Restarting.", flush=True)
                     _stop_bot(proc)
-                    _push_session_data()  # sube datos antes del pull
+                    _push_session_data()  # upload data before the pull
                     pull = _git("pull", "--ff-only")
                     print(pull.stdout, end="", flush=True)
                     if pull.returncode != 0:
-                        print(f"[Watch] git pull falló:\n{pull.stderr}", flush=True)
-                        # Aun así relanzamos con el código que haya
+                        print(f"[Watch] git pull failed:\n{pull.stderr}", flush=True)
+                        # Relaunch anyway with whatever code is present
                     last_local = _local_head()
                     last_remote = remote
                     proc = _spawn_bot()
 
             time.sleep(2)
     except KeyboardInterrupt:
-        print("\n[Watch] Ctrl+C — cerrando bot.", flush=True)
+        print("\n[Watch] Ctrl+C — shutting down bot.", flush=True)
         _stop_bot(proc)
         _push_session_data()
         return 0

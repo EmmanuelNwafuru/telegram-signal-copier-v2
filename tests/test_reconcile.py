@@ -1,17 +1,17 @@
 """
-test_reconcile.py — Suite de regresion para reconcile.py.
+test_reconcile.py — Regression suite for reconcile.py.
 
-Cubre las funciones puras del reconciliador:
-  - parse_sig_role: del comment de un deal MT5 → (sig_id, role)
-  - close_reason_from_comment: motivo de cierre
-  - reconcile_signal: cruce journal + MT5 → fila del ledger
+Covers the reconciler's pure functions:
+  - parse_sig_role: from an MT5 deal's comment → (sig_id, role)
+  - close_reason_from_comment: close reason
+  - reconcile_signal: cross-check journal + MT5 → ledger row
 
-Y el sync-wait contra la race del historial MT5:
-  - _fetch_deals_synced: reintenta history_deals_get hasta que el
-    terminal MT5 termina de sincronizar (mocks de mt5 + time.sleep).
+And the sync-wait against the MT5 history race:
+  - _fetch_deals_synced: retries history_deals_get until the MT5
+    terminal finishes syncing (mocks of mt5 + time.sleep).
 
-reconcile.py es la fuente de verdad del sistema de logs — su correccion
-es critica. Estos tests usan casos REALES de comments MT5.
+reconcile.py is the source of truth for the logging system — its correctness
+is critical. These tests use REAL MT5 comment cases.
 """
 
 import json
@@ -34,26 +34,26 @@ class TestParseSigRole:
         assert parse_sig_role("c2_12497") == ("canal2_12497", "market_a")
 
     def test_market_b(self):
-        # Caso real del doble market
+        # Real double-market case
         assert parse_sig_role("c2_12497_B") == ("canal2_12497", "market_b")
 
     def test_rescue(self):
         assert parse_sig_role("c2_12015_rescue") == ("canal2_12015", "rescue")
 
     def test_dca_nuevo(self):
-        # DCA formato nuevo: lleva sig_id
+        # New DCA format: carries sig_id
         assert parse_sig_role("DCA_c1_19569_4593.5") == ("canal1_19569", "dca")
 
     def test_canal1(self):
         assert parse_sig_role("c1_19717") == ("canal1_19717", "market_a")
 
     def test_basura_descartada(self):
-        # comments de pruebas viejas con message_id corto → None
+        # comments from old tests with a short message_id → None
         assert parse_sig_role("c2_55") == (None, None)
         assert parse_sig_role("c2_57") == (None, None)
 
     def test_dca_viejo_sin_sigid(self):
-        # DCA formato viejo: NO tiene sig_id → no se puede parsear
+        # Old DCA format: NO sig_id → cannot be parsed
         assert parse_sig_role("DCA_4572.0") == (None, None)
 
     def test_cierre_no_es_sig(self):
@@ -66,15 +66,15 @@ class TestParseSigRole:
         assert parse_sig_role(None) == (None, None)
 
     def test_scale_out_legs(self):
-        # Legs del modo scale_out: c2_<id>_B1..B4 → rol 'scale_out_leg',
-        # con el sig_id correcto.
+        # scale_out mode legs: c2_<id>_B1..B4 → role 'scale_out_leg',
+        # with the correct sig_id.
         assert parse_sig_role("c2_12497_B1") == ("canal2_12497", "scale_out_leg")
         assert parse_sig_role("c2_12497_B4") == ("canal2_12497", "scale_out_leg")
         assert parse_sig_role("c1_19717_B3") == ("canal1_19717", "scale_out_leg")
 
     def test_market_b_legacy_no_es_leg(self):
-        # El _B sin numero (doble market legacy) NO debe confundirse con una
-        # leg del scale_out.
+        # _B without a number (legacy double market) must NOT be confused with a
+        # scale_out leg.
         assert parse_sig_role("c2_12497_B") == ("canal2_12497", "market_b")
 
 
@@ -101,7 +101,7 @@ class TestCloseReason:
 # ─── reconcile_signal ───────────────────────────────────────────────────────
 
 def _pos(role, pnl, closed=True):
-    """Helper: construye un position dict minimo."""
+    """Helper: builds a minimal position dict."""
     return {
         "position_id": hash(role) % 10000,
         "ticket": hash(role) % 10000,
@@ -117,7 +117,7 @@ def _pos(role, pnl, closed=True):
 
 class TestReconcileSignal:
     def test_trade_normal_reconciliado(self):
-        """Journal y MT5 coinciden → reconciled_ok=True, sin flags."""
+        """Journal and MT5 agree → reconciled_ok=True, no flags."""
         journal = {
             "channel": "canal2", "direction": "BUY",
             "signal_dt_utc": "2026-05-15T12:00:00",
@@ -135,8 +135,8 @@ class TestReconcileSignal:
         assert row["flags"] == []
 
     def test_discrepancia_pnl(self):
-        """Journal dice un P&L distinto al de MT5 → flag de discrepancia.
-        Replica canal2_12497 (journal -1.27, MT5 +4.78)."""
+        """Journal reports a P&L different from MT5 → discrepancy flag.
+        Reproduces canal2_12497 (journal -1.27, MT5 +4.78)."""
         journal = {
             "channel": "canal2", "direction": "BUY",
             "signal_dt_utc": "2026-05-15T12:39:00",
@@ -152,7 +152,7 @@ class TestReconcileSignal:
         assert any("PNL_DISCREPANCY" in f for f in row["flags"])
 
     def test_huerfano(self):
-        """Journal sin signal_closed pero MT5 muestra cierre → HUERFANO."""
+        """Journal without signal_closed but MT5 shows a close → HUERFANO."""
         journal = {
             "channel": "canal1", "direction": "SELL",
             "signal_dt_utc": "2026-05-14T13:00:00",
@@ -167,9 +167,9 @@ class TestReconcileSignal:
         assert any("HUERFANO" in f for f in row["flags"])
 
     def test_formato_viejo_pnl_parcial(self):
-        """Journal dice 5 posiciones pero MT5 solo identifica 1 (DCAs
-        formato viejo sin sig_id) → pnl_mt5_complete=False, no se evalua
-        discrepancia."""
+        """Journal says 5 positions but MT5 identifies only 1 (old-format
+        DCAs without sig_id) → pnl_mt5_complete=False, no discrepancy is
+        evaluated."""
         journal = {
             "channel": "canal2", "direction": "BUY",
             "signal_dt_utc": "2026-04-29T11:55:00",
@@ -177,14 +177,14 @@ class TestReconcileSignal:
             "n_market_filled": 1, "n_market_b_filled": 0, "n_dca_filled": 4,
             "tp_hit_indices": set(),
         }
-        mt5_pos = [_pos("market_a", 2.12)]   # solo 1 de 5
+        mt5_pos = [_pos("market_a", 2.12)]   # only 1 of 5
         row = reconcile_signal("canal2_12015", journal, mt5_pos)
         assert row["pnl_mt5_complete"] is False
-        assert row["reconciled_ok"] is None  # no se evalua
+        assert row["reconciled_ok"] is None  # not evaluated
         assert any("PNL_PARCIAL" in f for f in row["flags"])
 
     def test_market_b_perdido(self):
-        """Journal registro market_b pero MT5 no lo tiene → flag especifico."""
+        """Journal recorded market_b but MT5 does not have it → specific flag."""
         journal = {
             "channel": "canal2", "direction": "BUY",
             "signal_dt_utc": "2026-05-15T12:00:00",
@@ -192,14 +192,14 @@ class TestReconcileSignal:
             "n_market_filled": 1, "n_market_b_filled": 1, "n_dca_filled": 0,
             "tp_hit_indices": set(),
         }
-        mt5_pos = [_pos("market_a", -1.27)]   # falta el market_b
+        mt5_pos = [_pos("market_a", -1.27)]   # market_b is missing
         row = reconcile_signal("canal2_12497", journal, mt5_pos)
-        # n_pos (1) < n_pos_journal (2) → pnl parcial
+        # n_pos (1) < n_pos_journal (2) → partial P&L
         assert row["pnl_mt5_complete"] is False
         assert any("MARKET_B_PERDIDO" in f for f in row["flags"])
 
     def test_sin_posicion(self):
-        """Senal recibida pero nunca abrio en MT5."""
+        """Signal received but never opened in MT5."""
         journal = {
             "channel": "canal2", "direction": "SELL",
             "signal_dt_utc": "2026-05-14T05:57:00",
@@ -212,8 +212,8 @@ class TestReconcileSignal:
         assert row["n_positions"] == 0
 
     def test_scale_out_5_legs_completas(self):
-        """scale_out: el journal cuenta 1 market + 4 legs = 5 posiciones;
-        MT5 tiene las 5 → P&L completo, n_positions_journal = 5."""
+        """scale_out: the journal counts 1 market + 4 legs = 5 positions;
+        MT5 has all 5 → complete P&L, n_positions_journal = 5."""
         journal = {
             "channel": "canal2", "direction": "BUY",
             "signal_dt_utc": "2026-05-19T10:00:00",
@@ -229,10 +229,10 @@ class TestReconcileSignal:
         assert row["pnl_mt5_complete"] is True
 
     def test_scale_out_leg_perdida_detectada(self):
-        """REGRESION: si una leg del scale_out no llega a MT5, el journal
-        cuenta 5 y MT5 solo 4 → pnl_mt5_complete=False y flag PNL_PARCIAL.
-        Antes del fix reconcile contaba 1 (ignoraba scale_out_leg_filled)
-        y la leg perdida pasaba desapercibida."""
+        """REGRESSION: if a scale_out leg never reaches MT5, the journal
+        counts 5 and MT5 only 4 → pnl_mt5_complete=False and PNL_PARCIAL flag.
+        Before the fix reconcile counted 1 (ignoring scale_out_leg_filled)
+        and the lost leg went unnoticed."""
         journal = {
             "channel": "canal2", "direction": "BUY",
             "signal_dt_utc": "2026-05-19T10:00:00",
@@ -242,38 +242,38 @@ class TestReconcileSignal:
             "tp_hit_indices": set(),
         }
         mt5_pos = [_pos("m", 3.0), _pos("l1", 3.0),
-                   _pos("l2", 2.0), _pos("l3", 1.0)]   # solo 4 de 5
+                   _pos("l2", 2.0), _pos("l3", 1.0)]   # only 4 of 5
         row = reconcile_signal("canal2_99999", journal, mt5_pos)
         assert row["n_positions_journal"] == 5
         assert row["pnl_mt5_complete"] is False
         assert any("PNL_PARCIAL" in f for f in row["flags"])
 
 
-# ─── _fetch_deals_synced (sync-wait contra la race del historial MT5) ───────
+# ─── _fetch_deals_synced (sync-wait against the MT5 history race) ──────────
 
 def _deal(comment):
-    """Deal MT5 falso. _fetch_deals_synced solo lee el campo .comment."""
+    """Fake MT5 deal. _fetch_deals_synced only reads the .comment field."""
     return SimpleNamespace(comment=comment)
 
 
 class TestFetchDealsSynced:
-    """Sync-wait de reconcile contra la race de sincronizacion de MT5.
+    """Reconcile's sync-wait against the MT5 synchronization race.
 
-    Tras mt5.initialize() el terminal baja el historial reciente del
-    servidor de forma ASINCRONA; history_deals_get consultado de inmediato
-    puede devolver un historial INCOMPLETO. _fetch_deals_synced reintenta
-    hasta que (1) las senales que el journal dice rellenadas aparecen en el
-    historial y (2) el conteo de deals se estabiliza.
+    After mt5.initialize() the terminal downloads recent history from the
+    server ASYNCHRONOUSLY; calling history_deals_get immediately can return
+    an INCOMPLETE history. _fetch_deals_synced retries until (1) the signals
+    the journal says filled a position appear in the history and (2) the
+    deal count stabilizes.
 
-    Los tests mockean mt5.history_deals_get (la lista CRECE entre llamadas,
-    simulando el sync) y time.sleep (para no esperar de verdad).
+    The tests mock mt5.history_deals_get (the list GROWS between calls,
+    simulating sync) and time.sleep (to avoid real waiting).
     """
 
     @staticmethod
     def _patch(monkeypatch, snapshots):
-        """Mockea history_deals_get: devuelve snapshots[i] en cada llamada
-        (la ultima se repite indefinidamente) y anula time.sleep.
-        Devuelve la lista de llamadas para poder contarlas."""
+        """Mocks history_deals_get: returns snapshots[i] on each call
+        (the last one repeats indefinitely) and disables time.sleep.
+        Returns the list of calls so they can be counted."""
         calls = []
 
         def fake_get(_t_from, _t_to):
@@ -286,37 +286,37 @@ class TestFetchDealsSynced:
         return calls
 
     def test_race_espera_y_devuelve_el_set_completo(self, monkeypatch):
-        """REGRESION del bug 2026-05-18: la 1a consulta NO trae la senal del
-        dia. _fetch_deals_synced debe esperar y devolver el historial
-        COMPLETO — nunca el parcial que reconciliaria la senal como
+        """REGRESSION of the 2026-05-18 bug: the 1st query does NOT bring
+        today's signal. _fetch_deals_synced must wait and return the COMPLETE
+        history — never the partial one that would reconcile the signal as
         'no_position'."""
-        old = _deal("c1_11111")          # senal vieja, ya en cache local
-        today = _deal("c1_99999")        # senal de hoy, el sync la trae tarde
+        old = _deal("c1_11111")          # old signal, already in local cache
+        today = _deal("c1_99999")        # today's signal, sync brings it late
         calls = self._patch(monkeypatch, [
-            (old,),                      # call 1: falta la senal de hoy
-            (old, today),                # call 2: aparece, pero conteo crecio
-            (old, today),                # call 3: conteo estable → se acepta
+            (old,),                      # call 1: today's signal is missing
+            (old, today),                # call 2: it appears, but the count grew
+            (old, today),                # call 3: stable count → accepted
         ])
         result = reconcile._fetch_deals_synced(
             None, None, {"canal1_99999"}, quiet=True)
-        assert len(result) == 2          # set COMPLETO, no el parcial de 1
+        assert len(result) == 2          # COMPLETE set, not the partial set of 1
         assert {parse_sig_role(d.comment)[0] for d in result} == {
             "canal1_11111", "canal1_99999"}
-        assert len(calls) == 3           # 1 inicial + 2 reintentos: espero
+        assert len(calls) == 3           # 1 initial + 2 retries: as expected
 
     def test_ya_sincronizado_devuelve_rapido(self, monkeypatch):
-        """Historial ya completo → devuelve tras una sola lectura de
-        confirmacion (oraculo cumplido + conteo estable)."""
+        """History already complete → returns after a single confirmation
+        read (oracle satisfied + stable count)."""
         full = (_deal("c1_11111"), _deal("c2_22222"))
         calls = self._patch(monkeypatch, [full, full])
         result = reconcile._fetch_deals_synced(
             None, None, {"canal2_22222"}, quiet=True)
         assert len(result) == 2
-        assert len(calls) == 2           # 1 inicial + 1 confirmacion
+        assert len(calls) == 2           # 1 initial + 1 confirmation
 
     def test_sin_oraculo_corta_por_estabilidad_de_conteo(self, monkeypatch):
-        """Sin expected_sigs (ninguna senal reciente que esperar) el unico
-        criterio de corte es que el conteo de deals deje de crecer."""
+        """Without expected_sigs (no recent signal to wait for), the only
+        stopping criterion is that the deal count stops growing."""
         deals = (_deal("c1_11111"),)
         calls = self._patch(monkeypatch, [deals, deals])
         result = reconcile._fetch_deals_synced(None, None, None, quiet=True)
@@ -324,23 +324,23 @@ class TestFetchDealsSynced:
         assert len(calls) == 2
 
     def test_sync_nunca_completa_degrada_sin_colgarse(self, monkeypatch):
-        """Si MT5 nunca trae la senal esperada (conexion caida, posicion
-        realmente perdida) agota los reintentos y devuelve lo disponible —
-        sin excepcion ni bucle infinito."""
-        partial = (_deal("c1_11111"),)   # canal1_99999 no aparece JAMAS
+        """If MT5 never brings the expected signal (connection dropped,
+        position genuinely lost), it exhausts retries and returns what's
+        available — no exception and no infinite loop."""
+        partial = (_deal("c1_11111"),)   # canal1_99999 NEVER appears
         calls = self._patch(monkeypatch, [partial])
         result = reconcile._fetch_deals_synced(
             None, None, {"canal1_99999"}, quiet=True)
-        assert len(result) == 1          # devuelve lo que hay, no se cuelga
-        assert len(calls) >= 12          # agoto los reintentos
+        assert len(result) == 1          # returns what's available, does not hang
+        assert len(calls) >= 12          # exhausted retries
 
 
-# ─── reconcile_signal enriquecido (T5 — Capa 2 Pt.1) ────────────────────────
+# ─── enriched reconcile_signal (T5 — Layer 2 Pt.1) ──────────────────────────
 
 class TestReconcileSignalEnrichedV1:
-    """Rollup de anomalies+health+entry_quality+market_context+bot_version
-    en cada fila del ledger. El journal dict ya viene enriquecido por
-    load_journal_index (cubierto por integración al correr reconcile.py)."""
+    """Rollup of anomalies+health+entry_quality+market_context+bot_version
+    in each ledger row. The journal dict is already enriched by
+    load_journal_index (covered by integration when running reconcile.py)."""
 
     def _base_journal(self, **overrides):
         base = {
@@ -396,7 +396,7 @@ class TestReconcileSignalEnrichedV1:
         assert row["bot_version"] == bv
 
     def test_defaults_para_journals_viejos(self):
-        """Compat con journals viejos (sin los campos nuevos): defaults limpios."""
+        """Compatibility with old journals (without the new fields): clean defaults."""
         old = {"channel": "canal2", "direction": "BUY",
                "signal_dt_utc": "2026-05-20T10:00:00",
                "journal_total_pl": None, "has_signal_closed": False,
@@ -410,11 +410,11 @@ class TestReconcileSignalEnrichedV1:
         assert row["bot_version"] is None
 
 
-# ─── reconcile_signal enriquecido (T6 — Capa 2 Pt.2) ────────────────────────
+# ─── enriched reconcile_signal (T6 — Layer 2 Pt.2) ──────────────────────────
 
 class TestReconcileSignalEnrichedV2:
-    """Rollup de signal_text + management + timeline en cada fila del ledger.
-    Completa el expediente por trade (T6 del plan)."""
+    """Rollup of signal_text + management + timeline in each ledger row.
+    Completes the per-trade dossier (T6 of the plan)."""
 
     def _base(self, **overrides):
         base = {
