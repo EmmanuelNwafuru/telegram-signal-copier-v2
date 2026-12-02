@@ -21619,3 +21619,7 @@
 {"ts": "2026-12-02T20:37:25.744+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-02T20:37:25"}
 {"ts": "2026-12-02T20:37:42.050+00:00", "sig": "bot", "ev": "notify_failed", "method": "bot_api", "chat_id": "1129928478", "error": "<urlopen error _ssl.c:1011: The handshake operation timed out>", "text_preview": "\ud83d\udea8 [CRITICAL] mt5 \u2014 bot | MT5 disconnected >60s \u2014 bot operations blocked |   disconnect_age_s: 60.1", "text_len": 94}
 {"ts": "2026-12-02T20:38:36.272+00:00", "sig": "bot", "ev": "session_closed", "ended_utc": "2026-12-02T20:38:36"}
+{"ts": "2026-12-02T20:39:50.361+00:00", "sig": "bot", "ev": "session_started", "git_commit": "9ebed2a", "git_branch": "main", "git_dirty": false, "started_utc": "2026-12-02T20:39:50"}
+{"ts": "2026-12-02T20:39:52.487+00:00", "sig": "bot", "ev": "telegram_connection_change", "connected": true, "previous_state": null, "previous_state_duration_sec": null, "utc": "2026-12-02T20:39:52"}
+{"ts": "2026-12-02T20:39:52.500+00:00", "sig": "bot", "ev": "mt5_connection_change", "connected": true, "previous_state": null, "previous_state_duration_sec": null, "utc": "2026-12-02T20:39:52"}
+{"ts": "2026-12-02T20:39:56.803+00:00", "sig": "bot", "ev": "poller_started", "interval_s": 0.5, "msg_limit": 10, "channels": ["canal1"]}
