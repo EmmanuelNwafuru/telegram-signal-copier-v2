@@ -21935,3 +21935,7 @@
 {"ts": "2026-12-02T22:06:21.819+00:00", "sig": "bot", "ev": "mt5_connection_change", "connected": true, "previous_state": null, "previous_state_duration_sec": null, "utc": "2026-12-02T22:06:21"}
 {"ts": "2026-12-02T22:06:22.358+00:00", "sig": "canal1_11091", "ev": "ai_intent", "price": 3660.7, "positions": "none", "actions": ["INFORMATIONAL"], "fractions": [null], "confidences": [0.9], "reasonings": ["The message is a directive about future activity and sending results, not a trading instruction."], "dry_run": false}
 {"ts": "2026-12-02T22:06:26.181+00:00", "sig": "bot", "ev": "poller_started", "interval_s": 0.5, "msg_limit": 10, "channels": ["canal1"]}
+{"ts": "2026-12-02T22:07:27.142+00:00", "sig": "bot", "ev": "session_started", "git_commit": "685c8a5", "git_branch": "main", "git_dirty": false, "started_utc": "2026-12-02T22:07:27"}
+{"ts": "2026-12-02T22:07:29.665+00:00", "sig": "bot", "ev": "telegram_connection_change", "connected": true, "previous_state": null, "previous_state_duration_sec": null, "utc": "2026-12-02T22:07:29"}
+{"ts": "2026-12-02T22:07:29.678+00:00", "sig": "bot", "ev": "mt5_connection_change", "connected": true, "previous_state": null, "previous_state_duration_sec": null, "utc": "2026-12-02T22:07:29"}
+{"ts": "2026-12-02T22:07:34.032+00:00", "sig": "bot", "ev": "poller_started", "interval_s": 0.5, "msg_limit": 10, "channels": ["canal1"]}
