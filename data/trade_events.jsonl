@@ -24452,3 +24452,7 @@
 {"ts": "2026-12-03T08:50:24.027+00:00", "sig": "canal1_11093", "ev": "ai_action", "action": "SET_SL", "price": 3646.766, "confidence": 1.0, "reasoning": "Direct command to set stop loss.", "dry_run": false, "positions_before": "none"}
 {"ts": "2026-12-03T08:50:24.076+00:00", "sig": "canal1_11093", "ev": "handler_entry", "kind": "new", "channel": "canal1", "msg_type": "text", "sticker_id": null, "text_preview": "SL - 3646.766", "has_reply": false, "reply_to_msg_id": null, "tg_ts": "2026-12-03T08:50:22+00:00", "handler_entry_ts": "2026-12-03T08:50:24.076", "telegram_to_handler_ms": 2076}
 {"ts": "2026-12-03T08:50:24.771+00:00", "sig": "bot", "ev": "notify_sent", "method": "bot_api", "chat_id": "1129928478", "status": 200, "text_preview": "\u26a0\ufe0f AI detected SET_SL 3646.766 but there are no open positions \u2014 ignored.", "text_len": 73}
+{"ts": "2026-12-03T08:51:08.670+00:00", "sig": "bot", "ev": "session_started", "git_commit": "194e098", "git_branch": "main", "git_dirty": false, "started_utc": "2026-12-03T08:51:08"}
+{"ts": "2026-12-03T08:51:10.165+00:00", "sig": "bot", "ev": "telegram_connection_change", "connected": true, "previous_state": null, "previous_state_duration_sec": null, "utc": "2026-12-03T08:51:10"}
+{"ts": "2026-12-03T08:51:10.181+00:00", "sig": "bot", "ev": "mt5_connection_change", "connected": true, "previous_state": null, "previous_state_duration_sec": null, "utc": "2026-12-03T08:51:10"}
+{"ts": "2026-12-03T08:51:14.409+00:00", "sig": "bot", "ev": "poller_started", "interval_s": 0.5, "msg_limit": 10, "channels": ["canal1"]}
