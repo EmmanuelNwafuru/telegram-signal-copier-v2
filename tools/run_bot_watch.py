@@ -173,6 +173,7 @@ def main() -> int:
         print("[Watch] Local is out of date — pull before starting.", flush=True)
         _git("pull", "--ff-only", capture=False)
         last_local = _local_head()
+        last_remote = _remote_head()
 
     proc = _spawn_bot()
     last_check = time.time()
@@ -204,8 +205,12 @@ def main() -> int:
                     if pull.returncode != 0:
                         print(f"[Watch] git pull failed:\n{pull.stderr}", flush=True)
                         # Relaunch anyway with whatever code is present
+                    # _push_session_data() may have created and pushed a new
+                    # commit. Refresh both baselines from the actual refs so
+                    # our own upload is not detected as a remote change on the
+                    # next poll, which would restart the bot every minute.
                     last_local = _local_head()
-                    last_remote = remote
+                    last_remote = _remote_head()
                     proc = _spawn_bot()
 
             time.sleep(2)
