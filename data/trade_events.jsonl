@@ -22935,3 +22935,7 @@
 {"ts": "2026-12-03T02:22:28.748+00:00", "sig": "bot", "ev": "telegram_connection_change", "connected": true, "previous_state": null, "previous_state_duration_sec": null, "utc": "2026-12-03T02:22:28"}
 {"ts": "2026-12-03T02:22:28.768+00:00", "sig": "bot", "ev": "mt5_connection_change", "connected": true, "previous_state": null, "previous_state_duration_sec": null, "utc": "2026-12-03T02:22:28"}
 {"ts": "2026-12-03T02:22:32.973+00:00", "sig": "bot", "ev": "poller_started", "interval_s": 0.5, "msg_limit": 10, "channels": ["canal1"]}
+{"ts": "2026-12-03T02:23:28.547+00:00", "sig": "bot", "ev": "session_started", "git_commit": "bc4c6db", "git_branch": "main", "git_dirty": false, "started_utc": "2026-12-03T02:23:28"}
+{"ts": "2026-12-03T02:23:29.965+00:00", "sig": "bot", "ev": "telegram_connection_change", "connected": true, "previous_state": null, "previous_state_duration_sec": null, "utc": "2026-12-03T02:23:29"}
+{"ts": "2026-12-03T02:23:29.980+00:00", "sig": "bot", "ev": "mt5_connection_change", "connected": true, "previous_state": null, "previous_state_duration_sec": null, "utc": "2026-12-03T02:23:29"}
+{"ts": "2026-12-03T02:23:34.165+00:00", "sig": "bot", "ev": "poller_started", "interval_s": 0.5, "msg_limit": 10, "channels": ["canal1"]}
