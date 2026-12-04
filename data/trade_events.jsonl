@@ -25449,3 +25449,4 @@
 {"ts": "2026-12-04T19:41:56.644+00:00", "sig": "bot", "ev": "notify_failed", "method": "bot_api", "chat_id": "1129928478", "error": "<urlopen error [Errno 11001] getaddrinfo failed>", "text_preview": "\ud83d\udea8 [CRITICAL] mt5 \u2014 bot | MT5 disconnected >60s \u2014 bot operations blocked |   disconnect_age_s: 60.1", "text_len": 94}
 {"ts": "2026-12-04T19:41:59.653+00:00", "sig": "bot", "ev": "session_closed", "ended_utc": "2026-12-04T19:41:59"}
 {"ts": "2026-12-04T19:43:23.108+00:00", "sig": "bot", "ev": "session_started", "git_commit": "dcabe8b", "git_branch": "main", "git_dirty": false, "started_utc": "2026-12-04T19:43:23"}
+{"ts": "2026-12-04T19:45:52.374+00:00", "sig": "bot", "ev": "session_started", "git_commit": "46fd70a", "git_branch": "main", "git_dirty": false, "started_utc": "2026-12-04T19:45:52"}
