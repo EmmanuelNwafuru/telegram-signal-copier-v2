@@ -228,6 +228,19 @@ class TestQuotaFallback:
         assert result[0]["action"] == "CLOSE_ALL"
 
 
+class TestCentsCurrency:
+    def test_usc_converts_without_broker_tick(self, monkeypatch):
+        class Sym:
+            currency_profit = "USD"
+
+        monkeypatch.setattr(executor.mt5, "symbol_info", lambda s: Sym(),
+                            raising=False)
+        monkeypatch.setattr(executor.mt5, "symbol_info_tick", lambda s: None,
+                            raising=False)
+
+        assert executor._to_profit_currency(5.4771, "USC") == pytest.approx(0.054771)
+
+
 class TestRiskSizing:
     class _Acc:
         equity = 1000.0

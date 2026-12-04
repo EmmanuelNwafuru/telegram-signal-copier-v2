@@ -176,16 +176,28 @@ def current_tick_safe() -> Optional[dict]:
 
 # ─── Risk-based position sizing (AI / PipCommander mode) ──────────────────────
 
+# MetaTrader cents accounts use a modified currency code: USC means USD cents,
+# EUC means EUR cents, and so on. Never rely on a broker symbol tick for this
+# fixed 100:1 relationship — the cross can be unavailable for a moment, and a
+# silent 1:1 fallback would size every trade 100x too large.
+_CENTS_TO_BASE = {
+    "USC": "USD", "EUC": "EUR", "GBC": "GBP", "AUC": "AUD",
+    "NZC": "NZD", "CAC": "CAD", "CHC": "CHF", "JPC": "JPY",
+}
+
+
 def _to_profit_currency(amount: float, from_currency: str) -> float:
     """Convert an account-currency amount into the symbol's profit currency.
 
-    This account uses USC (US cents): USDUSC quotes 100, so 674.72 USC is
-    $6.7472. Without this conversion a 1% risk would be 100x too large.
+    This account uses USC (US cents): 547.71 USC is $5.4771. Without this
+    conversion a 1% risk would be 100x too large.
     """
     sym = mt5.symbol_info(config.MT5_SYMBOL)
     target = getattr(sym, "currency_profit", "USD") if sym else "USD"
     if not from_currency or from_currency == target:
         return amount
+    if _CENTS_TO_BASE.get(from_currency) == target:
+        return amount / 100.0
     tick = mt5.symbol_info_tick(f"{target}{from_currency}")
     if tick and tick.bid and tick.bid > 0:
         return amount / tick.bid
