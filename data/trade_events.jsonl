@@ -25437,3 +25437,14 @@
 {"ts": "2026-12-04T19:28:54.812+00:00", "sig": "bot", "ev": "session_started", "git_commit": "e207d8c", "git_branch": "main", "git_dirty": false, "started_utc": "2026-12-04T19:28:54"}
 {"ts": "2026-12-04T19:31:23.592+00:00", "sig": "bot", "ev": "session_started", "git_commit": "156ddc5", "git_branch": "main", "git_dirty": false, "started_utc": "2026-12-04T19:31:23"}
 {"ts": "2026-12-04T19:33:52.357+00:00", "sig": "bot", "ev": "session_started", "git_commit": "f82ec18", "git_branch": "main", "git_dirty": false, "started_utc": "2026-12-04T19:33:52"}
+{"ts": "2026-12-04T19:36:22.882+00:00", "sig": "bot", "ev": "session_started", "git_commit": "8e96ce3", "git_branch": "main", "git_dirty": false, "started_utc": "2026-12-04T19:36:22"}
+{"ts": "2026-12-04T19:36:26.043+00:00", "sig": "bot", "ev": "telegram_connection_change", "connected": true, "previous_state": null, "previous_state_duration_sec": null, "utc": "2026-12-04T19:36:26"}
+{"ts": "2026-12-04T19:36:26.067+00:00", "sig": "bot", "ev": "mt5_connection_change", "connected": true, "previous_state": null, "previous_state_duration_sec": null, "utc": "2026-12-04T19:36:26"}
+{"ts": "2026-12-04T19:36:30.269+00:00", "sig": "bot", "ev": "poller_started", "interval_s": 0.5, "msg_limit": 10, "channels": ["canal1"]}
+{"ts": "2026-12-04T19:37:06.115+00:00", "sig": "bot", "ev": "mt5_connection_change", "connected": false, "previous_state": true, "previous_state_duration_sec": 40.0, "utc": "2026-12-04T19:37:06"}
+{"ts": "2026-12-04T19:37:16.130+00:00", "sig": "bot", "ev": "mt5_connection_change", "connected": true, "previous_state": false, "previous_state_duration_sec": 10.0, "utc": "2026-12-04T19:37:16"}
+{"ts": "2026-12-04T19:40:56.426+00:00", "sig": "bot", "ev": "mt5_connection_change", "connected": false, "previous_state": true, "previous_state_duration_sec": 220.3, "utc": "2026-12-04T19:40:56"}
+{"ts": "2026-12-04T19:41:26.047+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T19:41:26"}
+{"ts": "2026-12-04T19:41:56.504+00:00", "sig": "bot", "ev": "anomaly", "category": "mt5", "severity": "critical", "detail": "MT5 disconnected >60s \u2014 bot operations blocked", "disconnect_age_s": 60.1}
+{"ts": "2026-12-04T19:41:56.644+00:00", "sig": "bot", "ev": "notify_failed", "method": "bot_api", "chat_id": "1129928478", "error": "<urlopen error [Errno 11001] getaddrinfo failed>", "text_preview": "\ud83d\udea8 [CRITICAL] mt5 \u2014 bot | MT5 disconnected >60s \u2014 bot operations blocked |   disconnect_age_s: 60.1", "text_len": 94}
+{"ts": "2026-12-04T19:41:59.653+00:00", "sig": "bot", "ev": "session_closed", "ended_utc": "2026-12-04T19:41:59"}
