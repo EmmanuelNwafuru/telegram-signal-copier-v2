@@ -24828,3 +24828,374 @@
 {"ts": "2026-12-03T10:19:47.382+00:00", "sig": "bot", "ev": "telegram_connection_change", "connected": true, "previous_state": null, "previous_state_duration_sec": null, "utc": "2026-12-03T10:19:47"}
 {"ts": "2026-12-03T10:19:47.397+00:00", "sig": "bot", "ev": "mt5_connection_change", "connected": true, "previous_state": null, "previous_state_duration_sec": null, "utc": "2026-12-03T10:19:47"}
 {"ts": "2026-12-03T10:19:51.600+00:00", "sig": "bot", "ev": "poller_started", "interval_s": 0.5, "msg_limit": 10, "channels": ["canal1"]}
+{"ts": "2026-12-03T10:22:59.561+00:00", "sig": "bot", "ev": "session_started", "git_commit": "05c46cc", "git_branch": "main", "git_dirty": false, "started_utc": "2026-12-03T10:22:59"}
+{"ts": "2026-12-03T10:23:01.214+00:00", "sig": "bot", "ev": "telegram_connection_change", "connected": true, "previous_state": null, "previous_state_duration_sec": null, "utc": "2026-12-03T10:23:01"}
+{"ts": "2026-12-03T10:23:01.231+00:00", "sig": "bot", "ev": "mt5_connection_change", "connected": true, "previous_state": null, "previous_state_duration_sec": null, "utc": "2026-12-03T10:23:01"}
+{"ts": "2026-12-03T10:23:05.439+00:00", "sig": "bot", "ev": "poller_started", "interval_s": 0.5, "msg_limit": 10, "channels": ["canal1"]}
+{"ts": "2026-12-03T10:28:01.217+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T10:28:01"}
+{"ts": "2026-12-03T10:32:51.852+00:00", "sig": "bot", "ev": "mt5_connection_change", "connected": false, "previous_state": true, "previous_state_duration_sec": 590.6, "utc": "2026-12-03T10:32:51"}
+{"ts": "2026-12-03T10:33:01.238+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T10:33:01"}
+{"ts": "2026-12-03T10:33:01.859+00:00", "sig": "bot", "ev": "mt5_connection_change", "connected": true, "previous_state": false, "previous_state_duration_sec": 10.0, "utc": "2026-12-03T10:33:01"}
+{"ts": "2026-12-03T10:33:41.918+00:00", "sig": "bot", "ev": "mt5_connection_change", "connected": false, "previous_state": true, "previous_state_duration_sec": 40.1, "utc": "2026-12-03T10:33:41"}
+{"ts": "2026-12-03T10:33:51.927+00:00", "sig": "bot", "ev": "mt5_connection_change", "connected": true, "previous_state": false, "previous_state_duration_sec": 10.0, "utc": "2026-12-03T10:33:51"}
+{"ts": "2026-12-03T10:38:01.245+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T10:38:01"}
+{"ts": "2026-12-03T10:43:01.249+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T10:43:01"}
+{"ts": "2026-12-03T10:48:01.252+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T10:48:01"}
+{"ts": "2026-12-03T10:53:01.267+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T10:53:01"}
+{"ts": "2026-12-03T10:58:01.283+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T10:58:01"}
+{"ts": "2026-12-03T11:03:01.290+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T11:03:01"}
+{"ts": "2026-12-03T11:07:43.870+00:00", "sig": "canal1_11106", "ev": "handler_entry", "kind": "poll_new", "channel": "canal1", "msg_type": "text", "sticker_id": null, "text_preview": "Ready for next trade ?", "has_reply": false, "reply_to_msg_id": null, "tg_ts": "2026-12-03T11:07:43+00:00", "handler_entry_ts": "2026-12-03T11:07:43.870", "telegram_to_handler_ms": 870}
+{"ts": "2026-12-03T11:07:44.955+00:00", "sig": "canal1_11106", "ev": "ai_intent", "price": 3735.81, "positions": "none", "actions": ["INFORMATIONAL"], "fractions": [null], "confidences": [0.9], "reasonings": ["The message is a question about readiness for a trade, not a direct trade command."], "dry_run": false}
+{"ts": "2026-12-03T11:07:45.994+00:00", "sig": "canal1_11106", "ev": "handler_entry", "kind": "new", "channel": "canal1", "msg_type": "text", "sticker_id": null, "text_preview": "Ready for next trade ?", "has_reply": false, "reply_to_msg_id": null, "tg_ts": "2026-12-03T11:07:43+00:00", "handler_entry_ts": "2026-12-03T11:07:45.993", "telegram_to_handler_ms": 2993}
+{"ts": "2026-12-03T11:08:01.293+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T11:08:01"}
+{"ts": "2026-12-03T11:13:01.309+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T11:13:01"}
+{"ts": "2026-12-03T11:18:01.319+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T11:18:01"}
+{"ts": "2026-12-03T11:23:01.320+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T11:23:01"}
+{"ts": "2026-12-03T11:23:02.228+00:00", "sig": "bot", "ev": "telegram_connection_beat", "connected": true, "uptime_in_state_sec": 3601.0, "utc": "2026-12-03T11:23:02"}
+{"ts": "2026-12-03T11:28:01.336+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T11:28:01"}
+{"ts": "2026-12-03T11:33:01.348+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T11:33:01"}
+{"ts": "2026-12-03T11:33:56.201+00:00", "sig": "bot", "ev": "mt5_connection_beat", "connected": true, "uptime_in_state_sec": 3604.0, "utc": "2026-12-03T11:33:56"}
+{"ts": "2026-12-03T11:38:01.358+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T11:38:01"}
+{"ts": "2026-12-03T11:43:01.367+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T11:43:01"}
+{"ts": "2026-12-03T11:48:01.379+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T11:48:01"}
+{"ts": "2026-12-03T11:52:31.282+00:00", "sig": "canal1_11107", "ev": "handler_entry", "kind": "poll_new", "channel": "canal1", "msg_type": "photo", "sticker_id": null, "text_preview": "$380,000 chilling on Exness", "has_reply": false, "reply_to_msg_id": null, "tg_ts": "2026-12-03T11:52:30+00:00", "handler_entry_ts": "2026-12-03T11:52:31.282", "telegram_to_handler_ms": 1282}
+{"ts": "2026-12-03T11:52:32.140+00:00", "sig": "canal1_11107", "ev": "ai_intent", "price": 3740.32, "positions": "none", "actions": ["INFORMATIONAL"], "fractions": [null], "confidences": [0.9], "reasonings": ["Message is a statement about account balance and broker, not a trade instruction."], "dry_run": false}
+{"ts": "2026-12-03T11:52:32.847+00:00", "sig": "canal1_11107", "ev": "handler_entry", "kind": "new", "channel": "canal1", "msg_type": "photo", "sticker_id": null, "text_preview": "$380,000 chilling on Exness", "has_reply": false, "reply_to_msg_id": null, "tg_ts": "2026-12-03T11:52:30+00:00", "handler_entry_ts": "2026-12-03T11:52:32.847", "telegram_to_handler_ms": 2847}
+{"ts": "2026-12-03T11:53:01.393+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T11:53:01"}
+{"ts": "2026-12-03T11:58:01.408+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T11:58:01"}
+{"ts": "2026-12-03T12:03:01.421+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T12:03:01"}
+{"ts": "2026-12-03T12:08:01.424+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T12:08:01"}
+{"ts": "2026-12-03T12:13:01.428+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T12:13:01"}
+{"ts": "2026-12-03T12:18:01.439+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T12:18:01"}
+{"ts": "2026-12-03T12:23:01.441+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T12:23:01"}
+{"ts": "2026-12-03T12:23:03.080+00:00", "sig": "bot", "ev": "telegram_connection_beat", "connected": true, "uptime_in_state_sec": 7202.0, "utc": "2026-12-03T12:23:03"}
+{"ts": "2026-12-03T12:28:01.458+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T12:28:01"}
+{"ts": "2026-12-03T12:33:01.470+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T12:33:01"}
+{"ts": "2026-12-03T12:34:00.361+00:00", "sig": "bot", "ev": "mt5_connection_beat", "connected": true, "uptime_in_state_sec": 7208.0, "utc": "2026-12-03T12:34:00"}
+{"ts": "2026-12-03T12:38:01.486+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T12:38:01"}
+{"ts": "2026-12-03T12:42:20.954+00:00", "sig": "bot", "ev": "mt5_connection_change", "connected": false, "previous_state": true, "previous_state_duration_sec": 7709.0, "utc": "2026-12-03T12:42:20"}
+{"ts": "2026-12-03T12:43:01.504+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T12:43:01"}
+{"ts": "2026-12-03T12:43:21.042+00:00", "sig": "bot", "ev": "anomaly", "category": "mt5", "severity": "critical", "detail": "MT5 disconnected >60s \u2014 bot operations blocked", "disconnect_age_s": 60.1}
+{"ts": "2026-12-03T12:43:21.180+00:00", "sig": "bot", "ev": "notify_failed", "method": "bot_api", "chat_id": "1129928478", "error": "<urlopen error [Errno 11001] getaddrinfo failed>", "text_preview": "\ud83d\udea8 [CRITICAL] mt5 \u2014 bot | MT5 disconnected >60s \u2014 bot operations blocked |   disconnect_age_s: 60.1", "text_len": 94}
+{"ts": "2026-12-03T12:47:41.346+00:00", "sig": "bot", "ev": "mt5_connection_change", "connected": true, "previous_state": false, "previous_state_duration_sec": 320.4, "utc": "2026-12-03T12:47:41"}
+{"ts": "2026-12-03T12:48:01.522+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T12:48:01"}
+{"ts": "2026-12-03T12:53:01.528+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T12:53:01"}
+{"ts": "2026-12-03T12:58:01.542+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T12:58:01"}
+{"ts": "2026-12-03T13:03:01.544+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T13:03:01"}
+{"ts": "2026-12-03T13:08:01.551+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T13:08:01"}
+{"ts": "2026-12-03T13:13:01.565+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T13:13:01"}
+{"ts": "2026-12-03T13:18:01.574+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T13:18:01"}
+{"ts": "2026-12-03T13:23:01.579+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T13:23:01"}
+{"ts": "2026-12-03T13:23:03.907+00:00", "sig": "bot", "ev": "telegram_connection_beat", "connected": true, "uptime_in_state_sec": 10803.0, "utc": "2026-12-03T13:23:03"}
+{"ts": "2026-12-03T13:28:01.589+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T13:28:01"}
+{"ts": "2026-12-03T13:33:01.601+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T13:33:01"}
+{"ts": "2026-12-03T13:38:01.615+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T13:38:01"}
+{"ts": "2026-12-03T13:43:01.634+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T13:43:01"}
+{"ts": "2026-12-03T13:47:45.603+00:00", "sig": "bot", "ev": "mt5_connection_beat", "connected": true, "uptime_in_state_sec": 3604.0, "utc": "2026-12-03T13:47:45"}
+{"ts": "2026-12-03T13:48:01.648+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T13:48:01"}
+{"ts": "2026-12-03T13:53:01.653+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T13:53:01"}
+{"ts": "2026-12-03T13:58:01.669+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T13:58:01"}
+{"ts": "2026-12-03T14:03:01.684+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T14:03:01"}
+{"ts": "2026-12-03T14:08:01.689+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T14:08:01"}
+{"ts": "2026-12-03T14:13:01.706+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T14:13:01"}
+{"ts": "2026-12-03T14:18:01.719+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T14:18:01"}
+{"ts": "2026-12-03T14:23:01.731+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T14:23:01"}
+{"ts": "2026-12-03T14:23:04.797+00:00", "sig": "bot", "ev": "telegram_connection_beat", "connected": true, "uptime_in_state_sec": 14404.0, "utc": "2026-12-03T14:23:04"}
+{"ts": "2026-12-03T14:28:01.755+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T14:28:01"}
+{"ts": "2026-12-03T14:30:48.538+00:00", "sig": "canal1_11108", "ev": "handler_entry", "kind": "poll_new", "channel": "canal1", "msg_type": "text", "sticker_id": null, "text_preview": "1 more signal today ?", "has_reply": false, "reply_to_msg_id": null, "tg_ts": "2026-12-03T14:30:48+00:00", "handler_entry_ts": "2026-12-03T14:30:48.538", "telegram_to_handler_ms": 538}
+{"ts": "2026-12-03T14:30:48.540+00:00", "sig": "canal1_11108", "ev": "ai_intent", "price": 3751.8, "positions": "none", "actions": ["INFORMATIONAL"], "fractions": [null], "confidences": [0.99], "reasonings": ["Local fast-path: obvious chatter"], "dry_run": false}
+{"ts": "2026-12-03T14:30:50.480+00:00", "sig": "canal1_11108", "ev": "handler_entry", "kind": "new", "channel": "canal1", "msg_type": "text", "sticker_id": null, "text_preview": "1 more signal today ?", "has_reply": false, "reply_to_msg_id": null, "tg_ts": "2026-12-03T14:30:48+00:00", "handler_entry_ts": "2026-12-03T14:30:50.480", "telegram_to_handler_ms": 2480}
+{"ts": "2026-12-03T14:33:01.767+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T14:33:01"}
+{"ts": "2026-12-03T14:38:01.779+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T14:38:01"}
+{"ts": "2026-12-03T14:43:01.792+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T14:43:01"}
+{"ts": "2026-12-03T14:47:49.737+00:00", "sig": "bot", "ev": "mt5_connection_beat", "connected": true, "uptime_in_state_sec": 7208.0, "utc": "2026-12-03T14:47:49"}
+{"ts": "2026-12-03T14:48:01.799+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T14:48:01"}
+{"ts": "2026-12-03T14:48:39.797+00:00", "sig": "bot", "ev": "mt5_connection_change", "connected": false, "previous_state": true, "previous_state_duration_sec": 7258.5, "utc": "2026-12-03T14:48:39"}
+{"ts": "2026-12-03T14:48:49.820+00:00", "sig": "bot", "ev": "mt5_connection_change", "connected": true, "previous_state": false, "previous_state_duration_sec": 10.0, "utc": "2026-12-03T14:48:49"}
+{"ts": "2026-12-03T14:53:01.811+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T14:53:01"}
+{"ts": "2026-12-03T14:58:01.818+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T14:58:01"}
+{"ts": "2026-12-03T15:03:01.834+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T15:03:01"}
+{"ts": "2026-12-03T15:08:01.844+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T15:08:01"}
+{"ts": "2026-12-03T15:13:01.853+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T15:13:01"}
+{"ts": "2026-12-03T15:18:01.868+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T15:18:01"}
+{"ts": "2026-12-03T15:23:01.872+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T15:23:01"}
+{"ts": "2026-12-03T15:23:06.149+00:00", "sig": "bot", "ev": "telegram_connection_beat", "connected": true, "uptime_in_state_sec": 18005.0, "utc": "2026-12-03T15:23:06"}
+{"ts": "2026-12-03T15:28:01.881+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T15:28:01"}
+{"ts": "2026-12-03T15:33:01.897+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T15:33:01"}
+{"ts": "2026-12-03T15:38:01.906+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T15:38:01"}
+{"ts": "2026-12-03T15:43:01.914+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T15:43:01"}
+{"ts": "2026-12-03T15:48:01.926+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T15:48:01"}
+{"ts": "2026-12-03T15:48:54.613+00:00", "sig": "bot", "ev": "mt5_connection_beat", "connected": true, "uptime_in_state_sec": 3605.0, "utc": "2026-12-03T15:48:54"}
+{"ts": "2026-12-03T15:49:34.663+00:00", "sig": "bot", "ev": "mt5_connection_change", "connected": false, "previous_state": true, "previous_state_duration_sec": 3644.8, "utc": "2026-12-03T15:49:34"}
+{"ts": "2026-12-03T15:50:04.725+00:00", "sig": "bot", "ev": "mt5_connection_change", "connected": true, "previous_state": false, "previous_state_duration_sec": 30.1, "utc": "2026-12-03T15:50:04"}
+{"ts": "2026-12-03T15:50:14.745+00:00", "sig": "bot", "ev": "mt5_connection_change", "connected": false, "previous_state": true, "previous_state_duration_sec": 10.0, "utc": "2026-12-03T15:50:14"}
+{"ts": "2026-12-03T15:50:24.759+00:00", "sig": "bot", "ev": "mt5_connection_change", "connected": true, "previous_state": false, "previous_state_duration_sec": 10.0, "utc": "2026-12-03T15:50:24"}
+{"ts": "2026-12-03T15:50:34.776+00:00", "sig": "bot", "ev": "mt5_connection_change", "connected": false, "previous_state": true, "previous_state_duration_sec": 10.0, "utc": "2026-12-03T15:50:34"}
+{"ts": "2026-12-03T15:50:44.794+00:00", "sig": "bot", "ev": "mt5_connection_change", "connected": true, "previous_state": false, "previous_state_duration_sec": 10.0, "utc": "2026-12-03T15:50:44"}
+{"ts": "2026-12-03T15:53:01.939+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T15:53:01"}
+{"ts": "2026-12-03T15:58:01.944+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T15:58:01"}
+{"ts": "2026-12-03T16:03:01.950+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T16:03:01"}
+{"ts": "2026-12-03T16:08:01.954+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T16:08:01"}
+{"ts": "2026-12-03T16:13:01.965+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T16:13:01"}
+{"ts": "2026-12-03T16:18:01.979+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T16:18:01"}
+{"ts": "2026-12-03T16:23:01.988+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T16:23:01"}
+{"ts": "2026-12-03T16:23:07.192+00:00", "sig": "bot", "ev": "telegram_connection_beat", "connected": true, "uptime_in_state_sec": 21606.0, "utc": "2026-12-03T16:23:07"}
+{"ts": "2026-12-03T16:28:02.005+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T16:28:02"}
+{"ts": "2026-12-03T16:33:02.022+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T16:33:02"}
+{"ts": "2026-12-03T16:38:02.026+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T16:38:02"}
+{"ts": "2026-12-03T16:42:58.531+00:00", "sig": "canal1_11109", "ev": "handler_entry", "kind": "poll_new", "channel": "canal1", "msg_type": "text", "sticker_id": null, "text_preview": "+1,200 pips running \ud83d\udd25  | Congrats \ud83c\udf7e", "has_reply": false, "reply_to_msg_id": null, "tg_ts": "2026-12-03T16:42:58+00:00", "handler_entry_ts": "2026-12-03T16:42:58.531", "telegram_to_handler_ms": 531}
+{"ts": "2026-12-03T16:42:58.533+00:00", "sig": "canal1_11109", "ev": "ai_intent", "price": 3742.61, "positions": "none", "actions": ["INFORMATIONAL"], "fractions": [null], "confidences": [0.99], "reasonings": ["Local fast-path: obvious chatter"], "dry_run": false}
+{"ts": "2026-12-03T16:43:00.099+00:00", "sig": "canal1_11109", "ev": "handler_entry", "kind": "new", "channel": "canal1", "msg_type": "text", "sticker_id": null, "text_preview": "+1,200 pips running \ud83d\udd25  | Congrats \ud83c\udf7e", "has_reply": false, "reply_to_msg_id": null, "tg_ts": "2026-12-03T16:42:58+00:00", "handler_entry_ts": "2026-12-03T16:43:00.099", "telegram_to_handler_ms": 2099}
+{"ts": "2026-12-03T16:43:02.035+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T16:43:02"}
+{"ts": "2026-12-03T16:43:13.738+00:00", "sig": "canal1_11110", "ev": "handler_entry", "kind": "poll_new", "channel": "canal1", "msg_type": "text", "sticker_id": null, "text_preview": "Gold didn\u2019t give us re entry confirmation", "has_reply": false, "reply_to_msg_id": null, "tg_ts": "2026-12-03T16:43:13+00:00", "handler_entry_ts": "2026-12-03T16:43:13.738", "telegram_to_handler_ms": 738}
+{"ts": "2026-12-03T16:43:14.916+00:00", "sig": "canal1_11110", "ev": "ai_intent", "price": 3742.07, "positions": "none", "actions": ["INFORMATIONAL"], "fractions": [null], "confidences": [0.9], "reasonings": ["The message is a statement about market conditions ('Gold didn\u2019t give us re entry confirmation') and does not contain a direct trading order."], "dry_run": false}
+{"ts": "2026-12-03T16:43:15.665+00:00", "sig": "canal1_11110", "ev": "handler_entry", "kind": "new", "channel": "canal1", "msg_type": "text", "sticker_id": null, "text_preview": "Gold didn\u2019t give us re entry confirmation", "has_reply": false, "reply_to_msg_id": null, "tg_ts": "2026-12-03T16:43:13+00:00", "handler_entry_ts": "2026-12-03T16:43:15.665", "telegram_to_handler_ms": 2665}
+{"ts": "2026-12-03T16:48:02.039+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T16:48:02"}
+{"ts": "2026-12-03T16:50:49.575+00:00", "sig": "bot", "ev": "mt5_connection_beat", "connected": true, "uptime_in_state_sec": 3605.0, "utc": "2026-12-03T16:50:49"}
+{"ts": "2026-12-03T16:53:02.042+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T16:53:02"}
+{"ts": "2026-12-03T16:58:02.049+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T16:58:02"}
+{"ts": "2026-12-03T17:03:02.053+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T17:03:02"}
+{"ts": "2026-12-03T17:08:02.057+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T17:08:02"}
+{"ts": "2026-12-03T17:13:02.060+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T17:13:02"}
+{"ts": "2026-12-03T17:18:02.075+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T17:18:02"}
+{"ts": "2026-12-03T17:23:02.078+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T17:23:02"}
+{"ts": "2026-12-03T17:23:08.363+00:00", "sig": "bot", "ev": "telegram_connection_beat", "connected": true, "uptime_in_state_sec": 25207.0, "utc": "2026-12-03T17:23:08"}
+{"ts": "2026-12-03T17:28:02.088+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T17:28:02"}
+{"ts": "2026-12-03T17:33:02.099+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T17:33:02"}
+{"ts": "2026-12-03T17:38:02.113+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T17:38:02"}
+{"ts": "2026-12-03T17:43:02.124+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T17:43:02"}
+{"ts": "2026-12-03T17:48:02.134+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T17:48:02"}
+{"ts": "2026-12-03T17:50:54.449+00:00", "sig": "bot", "ev": "mt5_connection_beat", "connected": true, "uptime_in_state_sec": 7210.0, "utc": "2026-12-03T17:50:54"}
+{"ts": "2026-12-03T17:53:02.143+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T17:53:02"}
+{"ts": "2026-12-03T17:58:02.145+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T17:58:02"}
+{"ts": "2026-12-03T18:03:02.147+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T18:03:02"}
+{"ts": "2026-12-03T18:08:02.161+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T18:08:02"}
+{"ts": "2026-12-03T18:13:02.175+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T18:13:02"}
+{"ts": "2026-12-03T18:18:02.182+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T18:18:02"}
+{"ts": "2026-12-03T18:23:02.199+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T18:23:02"}
+{"ts": "2026-12-03T18:23:09.492+00:00", "sig": "bot", "ev": "telegram_connection_beat", "connected": true, "uptime_in_state_sec": 28808.0, "utc": "2026-12-03T18:23:09"}
+{"ts": "2026-12-03T18:25:27.210+00:00", "sig": "bot", "ev": "mt5_connection_change", "connected": false, "previous_state": true, "previous_state_duration_sec": 9282.4, "utc": "2026-12-03T18:25:27"}
+{"ts": "2026-12-03T18:26:27.301+00:00", "sig": "bot", "ev": "anomaly", "category": "mt5", "severity": "critical", "detail": "MT5 disconnected >60s \u2014 bot operations blocked", "disconnect_age_s": 60.1}
+{"ts": "2026-12-03T18:26:38.358+00:00", "sig": "bot", "ev": "notify_failed", "method": "bot_api", "chat_id": "1129928478", "error": "<urlopen error [Errno 11001] getaddrinfo failed>", "text_preview": "\ud83d\udea8 [CRITICAL] mt5 \u2014 bot | MT5 disconnected >60s \u2014 bot operations blocked |   disconnect_age_s: 60.1", "text_len": 94}
+{"ts": "2026-12-03T18:26:47.323+00:00", "sig": "bot", "ev": "mt5_connection_change", "connected": true, "previous_state": false, "previous_state_duration_sec": 80.1, "utc": "2026-12-03T18:26:47"}
+{"ts": "2026-12-03T18:27:27.377+00:00", "sig": "bot", "ev": "mt5_connection_change", "connected": false, "previous_state": true, "previous_state_duration_sec": 40.1, "utc": "2026-12-03T18:27:27"}
+{"ts": "2026-12-03T18:27:37.387+00:00", "sig": "bot", "ev": "mt5_connection_change", "connected": true, "previous_state": false, "previous_state_duration_sec": 10.0, "utc": "2026-12-03T18:27:37"}
+{"ts": "2026-12-03T18:28:02.212+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T18:28:02"}
+{"ts": "2026-12-03T18:33:02.231+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T18:33:02"}
+{"ts": "2026-12-03T18:38:02.236+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T18:38:02"}
+{"ts": "2026-12-03T18:43:02.239+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T18:43:02"}
+{"ts": "2026-12-03T18:48:02.261+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T18:48:02"}
+{"ts": "2026-12-03T18:53:02.276+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T18:53:02"}
+{"ts": "2026-12-03T18:58:02.289+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T18:58:02"}
+{"ts": "2026-12-03T19:03:02.293+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T19:03:02"}
+{"ts": "2026-12-03T19:08:02.310+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T19:08:02"}
+{"ts": "2026-12-03T19:13:02.320+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T19:13:02"}
+{"ts": "2026-12-03T19:18:02.326+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T19:18:02"}
+{"ts": "2026-12-03T19:23:02.344+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T19:23:02"}
+{"ts": "2026-12-03T19:23:10.293+00:00", "sig": "bot", "ev": "telegram_connection_beat", "connected": true, "uptime_in_state_sec": 32409.0, "utc": "2026-12-03T19:23:10"}
+{"ts": "2026-12-03T19:27:42.118+00:00", "sig": "bot", "ev": "mt5_connection_beat", "connected": true, "uptime_in_state_sec": 3605.0, "utc": "2026-12-03T19:27:42"}
+{"ts": "2026-12-03T19:28:02.355+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T19:28:02"}
+{"ts": "2026-12-03T19:33:02.365+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T19:33:02"}
+{"ts": "2026-12-03T19:38:02.381+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T19:38:02"}
+{"ts": "2026-12-03T19:43:02.400+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T19:43:02"}
+{"ts": "2026-12-03T19:48:02.409+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T19:48:02"}
+{"ts": "2026-12-03T19:53:02.423+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T19:53:02"}
+{"ts": "2026-12-03T19:58:02.428+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T19:58:02"}
+{"ts": "2026-12-03T20:03:02.439+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T20:03:02"}
+{"ts": "2026-12-03T20:04:45.076+00:00", "sig": "bot", "ev": "mt5_connection_change", "connected": false, "previous_state": true, "previous_state_duration_sec": 5827.7, "utc": "2026-12-03T20:04:45"}
+{"ts": "2026-12-03T20:05:45.171+00:00", "sig": "bot", "ev": "anomaly", "category": "mt5", "severity": "critical", "detail": "MT5 disconnected >60s \u2014 bot operations blocked", "disconnect_age_s": 60.1}
+{"ts": "2026-12-03T20:05:55.185+00:00", "sig": "bot", "ev": "notify_failed", "method": "bot_api", "chat_id": "1129928478", "error": "<urlopen error timed out>", "text_preview": "\ud83d\udea8 [CRITICAL] mt5 \u2014 bot | MT5 disconnected >60s \u2014 bot operations blocked |   disconnect_age_s: 60.1", "text_len": 94}
+{"ts": "2026-12-03T20:06:15.216+00:00", "sig": "bot", "ev": "mt5_connection_change", "connected": true, "previous_state": false, "previous_state_duration_sec": 90.1, "utc": "2026-12-03T20:06:15"}
+{"ts": "2026-12-03T20:08:02.443+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T20:08:02"}
+{"ts": "2026-12-03T20:13:02.448+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T20:13:02"}
+{"ts": "2026-12-03T20:18:02.456+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T20:18:02"}
+{"ts": "2026-12-03T20:23:02.472+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T20:23:02"}
+{"ts": "2026-12-03T20:23:11.383+00:00", "sig": "bot", "ev": "telegram_connection_beat", "connected": true, "uptime_in_state_sec": 36010.0, "utc": "2026-12-03T20:23:11"}
+{"ts": "2026-12-03T20:28:02.487+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T20:28:02"}
+{"ts": "2026-12-03T20:33:02.504+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T20:33:02"}
+{"ts": "2026-12-03T20:38:02.509+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T20:38:02"}
+{"ts": "2026-12-03T20:43:02.513+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T20:43:02"}
+{"ts": "2026-12-03T20:48:02.530+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T20:48:02"}
+{"ts": "2026-12-03T20:53:02.549+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T20:53:02"}
+{"ts": "2026-12-03T20:58:02.558+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T20:58:02"}
+{"ts": "2026-12-03T21:03:02.567+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T21:03:02"}
+{"ts": "2026-12-03T21:06:19.918+00:00", "sig": "bot", "ev": "mt5_connection_beat", "connected": true, "uptime_in_state_sec": 3605.0, "utc": "2026-12-03T21:06:19"}
+{"ts": "2026-12-03T21:08:02.582+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T21:08:02"}
+{"ts": "2026-12-03T21:13:02.591+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T21:13:02"}
+{"ts": "2026-12-03T21:18:02.601+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T21:18:02"}
+{"ts": "2026-12-03T21:23:02.606+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T21:23:02"}
+{"ts": "2026-12-03T21:23:12.510+00:00", "sig": "bot", "ev": "telegram_connection_beat", "connected": true, "uptime_in_state_sec": 39611.0, "utc": "2026-12-03T21:23:12"}
+{"ts": "2026-12-03T21:28:02.618+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T21:28:02"}
+{"ts": "2026-12-03T21:33:02.634+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T21:33:02"}
+{"ts": "2026-12-03T21:38:02.638+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T21:38:02"}
+{"ts": "2026-12-03T21:43:02.654+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T21:43:02"}
+{"ts": "2026-12-03T21:48:02.670+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T21:48:02"}
+{"ts": "2026-12-03T21:53:02.681+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T21:53:02"}
+{"ts": "2026-12-03T21:58:02.700+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T21:58:02"}
+{"ts": "2026-12-03T22:03:02.711+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T22:03:02"}
+{"ts": "2026-12-03T22:06:24.935+00:00", "sig": "bot", "ev": "mt5_connection_beat", "connected": true, "uptime_in_state_sec": 7210.0, "utc": "2026-12-03T22:06:24"}
+{"ts": "2026-12-03T22:08:02.717+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T22:08:02"}
+{"ts": "2026-12-03T22:13:02.725+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T22:13:02"}
+{"ts": "2026-12-03T22:18:02.739+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T22:18:02"}
+{"ts": "2026-12-03T22:23:02.754+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T22:23:02"}
+{"ts": "2026-12-03T22:23:13.935+00:00", "sig": "bot", "ev": "telegram_connection_beat", "connected": true, "uptime_in_state_sec": 43213.0, "utc": "2026-12-03T22:23:13"}
+{"ts": "2026-12-03T22:28:02.770+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T22:28:02"}
+{"ts": "2026-12-03T22:33:02.779+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T22:33:02"}
+{"ts": "2026-12-03T22:38:02.793+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T22:38:02"}
+{"ts": "2026-12-03T22:43:02.801+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T22:43:02"}
+{"ts": "2026-12-03T22:48:02.808+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T22:48:02"}
+{"ts": "2026-12-03T22:53:02.818+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T22:53:02"}
+{"ts": "2026-12-03T22:58:02.837+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T22:58:02"}
+{"ts": "2026-12-03T23:03:02.843+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T23:03:02"}
+{"ts": "2026-12-03T23:06:29.768+00:00", "sig": "bot", "ev": "mt5_connection_beat", "connected": true, "uptime_in_state_sec": 10815.0, "utc": "2026-12-03T23:06:29"}
+{"ts": "2026-12-03T23:08:02.849+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T23:08:02"}
+{"ts": "2026-12-03T23:13:02.862+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T23:13:02"}
+{"ts": "2026-12-03T23:18:02.878+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T23:18:02"}
+{"ts": "2026-12-03T23:23:02.888+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T23:23:02"}
+{"ts": "2026-12-03T23:23:15.198+00:00", "sig": "bot", "ev": "telegram_connection_beat", "connected": true, "uptime_in_state_sec": 46814.0, "utc": "2026-12-03T23:23:15"}
+{"ts": "2026-12-03T23:28:02.901+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T23:28:02"}
+{"ts": "2026-12-03T23:33:02.906+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T23:33:02"}
+{"ts": "2026-12-03T23:38:02.913+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T23:38:02"}
+{"ts": "2026-12-03T23:43:02.918+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T23:43:02"}
+{"ts": "2026-12-03T23:48:02.932+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T23:48:02"}
+{"ts": "2026-12-03T23:53:02.940+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T23:53:02"}
+{"ts": "2026-12-03T23:58:02.946+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-03T23:58:02"}
+{"ts": "2026-12-04T00:03:02.952+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T00:03:02"}
+{"ts": "2026-12-04T00:06:34.685+00:00", "sig": "bot", "ev": "mt5_connection_beat", "connected": true, "uptime_in_state_sec": 14419.0, "utc": "2026-12-04T00:06:34"}
+{"ts": "2026-12-04T00:08:02.967+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T00:08:02"}
+{"ts": "2026-12-04T00:13:02.980+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T00:13:02"}
+{"ts": "2026-12-04T00:18:02.996+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T00:18:02"}
+{"ts": "2026-12-04T00:23:03.009+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T00:23:03"}
+{"ts": "2026-12-04T00:23:16.130+00:00", "sig": "bot", "ev": "telegram_connection_beat", "connected": true, "uptime_in_state_sec": 50415.0, "utc": "2026-12-04T00:23:16"}
+{"ts": "2026-12-04T00:28:03.020+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T00:28:03"}
+{"ts": "2026-12-04T00:33:03.026+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T00:33:03"}
+{"ts": "2026-12-04T00:38:03.038+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T00:38:03"}
+{"ts": "2026-12-04T00:43:03.056+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T00:43:03"}
+{"ts": "2026-12-04T00:48:03.063+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T00:48:03"}
+{"ts": "2026-12-04T00:53:03.066+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T00:53:03"}
+{"ts": "2026-12-04T00:58:03.083+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T00:58:03"}
+{"ts": "2026-12-04T01:03:03.095+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T01:03:03"}
+{"ts": "2026-12-04T01:06:39.520+00:00", "sig": "bot", "ev": "mt5_connection_beat", "connected": true, "uptime_in_state_sec": 18024.0, "utc": "2026-12-04T01:06:39"}
+{"ts": "2026-12-04T01:08:03.112+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T01:08:03"}
+{"ts": "2026-12-04T01:13:03.122+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T01:13:03"}
+{"ts": "2026-12-04T01:18:03.127+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T01:18:03"}
+{"ts": "2026-12-04T01:23:03.139+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T01:23:03"}
+{"ts": "2026-12-04T01:23:17.357+00:00", "sig": "bot", "ev": "telegram_connection_beat", "connected": true, "uptime_in_state_sec": 54016.0, "utc": "2026-12-04T01:23:17"}
+{"ts": "2026-12-04T01:28:03.155+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T01:28:03"}
+{"ts": "2026-12-04T01:33:03.160+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T01:33:03"}
+{"ts": "2026-12-04T01:38:03.166+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T01:38:03"}
+{"ts": "2026-12-04T01:43:03.183+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T01:43:03"}
+{"ts": "2026-12-04T01:48:03.197+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T01:48:03"}
+{"ts": "2026-12-04T01:53:03.216+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T01:53:03"}
+{"ts": "2026-12-04T01:58:03.235+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T01:58:03"}
+{"ts": "2026-12-04T02:03:03.253+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T02:03:03"}
+{"ts": "2026-12-04T02:06:44.336+00:00", "sig": "bot", "ev": "mt5_connection_beat", "connected": true, "uptime_in_state_sec": 21629.0, "utc": "2026-12-04T02:06:44"}
+{"ts": "2026-12-04T02:08:03.259+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T02:08:03"}
+{"ts": "2026-12-04T02:13:03.267+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T02:13:03"}
+{"ts": "2026-12-04T02:18:03.271+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T02:18:03"}
+{"ts": "2026-12-04T02:23:03.282+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T02:23:03"}
+{"ts": "2026-12-04T02:23:18.694+00:00", "sig": "bot", "ev": "telegram_connection_beat", "connected": true, "uptime_in_state_sec": 57617.0, "utc": "2026-12-04T02:23:18"}
+{"ts": "2026-12-04T02:28:03.299+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T02:28:03"}
+{"ts": "2026-12-04T02:33:03.301+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T02:33:03"}
+{"ts": "2026-12-04T02:38:03.307+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T02:38:03"}
+{"ts": "2026-12-04T02:43:03.316+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T02:43:03"}
+{"ts": "2026-12-04T02:48:03.325+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T02:48:03"}
+{"ts": "2026-12-04T02:53:03.330+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T02:53:03"}
+{"ts": "2026-12-04T02:58:03.331+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T02:58:03"}
+{"ts": "2026-12-04T03:03:03.338+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T03:03:03"}
+{"ts": "2026-12-04T03:06:49.117+00:00", "sig": "bot", "ev": "mt5_connection_beat", "connected": true, "uptime_in_state_sec": 25234.0, "utc": "2026-12-04T03:06:49"}
+{"ts": "2026-12-04T03:08:03.352+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T03:08:03"}
+{"ts": "2026-12-04T03:13:03.357+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T03:13:03"}
+{"ts": "2026-12-04T03:18:03.361+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T03:18:03"}
+{"ts": "2026-12-04T03:23:03.367+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T03:23:03"}
+{"ts": "2026-12-04T03:23:19.810+00:00", "sig": "bot", "ev": "telegram_connection_beat", "connected": true, "uptime_in_state_sec": 61219.0, "utc": "2026-12-04T03:23:19"}
+{"ts": "2026-12-04T03:28:03.372+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T03:28:03"}
+{"ts": "2026-12-04T03:33:03.386+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T03:33:03"}
+{"ts": "2026-12-04T03:38:03.394+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T03:38:03"}
+{"ts": "2026-12-04T03:43:03.403+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T03:43:03"}
+{"ts": "2026-12-04T03:48:03.410+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T03:48:03"}
+{"ts": "2026-12-04T03:53:03.422+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T03:53:03"}
+{"ts": "2026-12-04T03:58:03.429+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T03:58:03"}
+{"ts": "2026-12-04T04:03:03.444+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T04:03:03"}
+{"ts": "2026-12-04T04:06:53.771+00:00", "sig": "bot", "ev": "mt5_connection_beat", "connected": true, "uptime_in_state_sec": 28839.0, "utc": "2026-12-04T04:06:53"}
+{"ts": "2026-12-04T04:08:03.447+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T04:08:03"}
+{"ts": "2026-12-04T04:13:03.452+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T04:13:03"}
+{"ts": "2026-12-04T04:18:03.455+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T04:18:03"}
+{"ts": "2026-12-04T04:23:03.469+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T04:23:03"}
+{"ts": "2026-12-04T04:23:20.836+00:00", "sig": "bot", "ev": "telegram_connection_beat", "connected": true, "uptime_in_state_sec": 64820.0, "utc": "2026-12-04T04:23:20"}
+{"ts": "2026-12-04T04:28:03.478+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T04:28:03"}
+{"ts": "2026-12-04T04:33:03.495+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T04:33:03"}
+{"ts": "2026-12-04T04:38:03.498+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T04:38:03"}
+{"ts": "2026-12-04T04:43:03.516+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T04:43:03"}
+{"ts": "2026-12-04T04:48:03.525+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T04:48:03"}
+{"ts": "2026-12-04T04:53:03.537+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T04:53:03"}
+{"ts": "2026-12-04T04:58:03.550+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T04:58:03"}
+{"ts": "2026-12-04T05:03:03.557+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T05:03:03"}
+{"ts": "2026-12-04T05:06:58.392+00:00", "sig": "bot", "ev": "mt5_connection_beat", "connected": true, "uptime_in_state_sec": 32443.0, "utc": "2026-12-04T05:06:58"}
+{"ts": "2026-12-04T05:08:03.572+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T05:08:03"}
+{"ts": "2026-12-04T05:13:03.577+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T05:13:03"}
+{"ts": "2026-12-04T05:18:03.596+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T05:18:03"}
+{"ts": "2026-12-04T05:23:03.600+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T05:23:03"}
+{"ts": "2026-12-04T05:23:22.074+00:00", "sig": "bot", "ev": "telegram_connection_beat", "connected": true, "uptime_in_state_sec": 68421.0, "utc": "2026-12-04T05:23:22"}
+{"ts": "2026-12-04T05:28:03.609+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T05:28:03"}
+{"ts": "2026-12-04T05:33:03.619+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T05:33:03"}
+{"ts": "2026-12-04T05:38:03.637+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T05:38:03"}
+{"ts": "2026-12-04T05:43:03.648+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T05:43:03"}
+{"ts": "2026-12-04T05:48:03.664+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T05:48:03"}
+{"ts": "2026-12-04T05:53:03.668+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T05:53:03"}
+{"ts": "2026-12-04T05:58:03.677+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T05:58:03"}
+{"ts": "2026-12-04T06:03:03.683+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T06:03:03"}
+{"ts": "2026-12-04T06:07:03.079+00:00", "sig": "bot", "ev": "mt5_connection_beat", "connected": true, "uptime_in_state_sec": 36048.0, "utc": "2026-12-04T06:07:03"}
+{"ts": "2026-12-04T06:08:03.693+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T06:08:03"}
+{"ts": "2026-12-04T06:13:03.698+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T06:13:03"}
+{"ts": "2026-12-04T06:18:03.709+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T06:18:03"}
+{"ts": "2026-12-04T06:23:03.722+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T06:23:03"}
+{"ts": "2026-12-04T06:23:23.085+00:00", "sig": "bot", "ev": "telegram_connection_beat", "connected": true, "uptime_in_state_sec": 72022.0, "utc": "2026-12-04T06:23:23"}
+{"ts": "2026-12-04T06:28:03.732+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T06:28:03"}
+{"ts": "2026-12-04T06:33:03.736+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T06:33:03"}
+{"ts": "2026-12-04T06:38:03.742+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T06:38:03"}
+{"ts": "2026-12-04T06:43:03.750+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T06:43:03"}
+{"ts": "2026-12-04T06:48:03.759+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T06:48:03"}
+{"ts": "2026-12-04T06:53:03.763+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T06:53:03"}
+{"ts": "2026-12-04T06:58:03.776+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T06:58:03"}
+{"ts": "2026-12-04T07:03:03.786+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T07:03:03"}
+{"ts": "2026-12-04T07:07:07.821+00:00", "sig": "bot", "ev": "mt5_connection_beat", "connected": true, "uptime_in_state_sec": 39653.0, "utc": "2026-12-04T07:07:07"}
+{"ts": "2026-12-04T07:08:03.801+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T07:08:03"}
+{"ts": "2026-12-04T07:13:03.814+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T07:13:03"}
+{"ts": "2026-12-04T07:18:03.818+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T07:18:03"}
+{"ts": "2026-12-04T07:23:03.825+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T07:23:03"}
+{"ts": "2026-12-04T07:23:23.998+00:00", "sig": "bot", "ev": "telegram_connection_beat", "connected": true, "uptime_in_state_sec": 75623.0, "utc": "2026-12-04T07:23:23"}
+{"ts": "2026-12-04T07:28:03.839+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T07:28:03"}
+{"ts": "2026-12-04T07:33:03.855+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T07:33:03"}
+{"ts": "2026-12-04T07:37:26.697+00:00", "sig": "canal1_11111", "ev": "handler_entry", "kind": "poll_new", "channel": "canal1", "msg_type": "text", "sticker_id": null, "text_preview": "**Good morning traders**", "has_reply": false, "reply_to_msg_id": null, "tg_ts": "2026-12-04T07:37:26+00:00", "handler_entry_ts": "2026-12-04T07:37:26.697", "telegram_to_handler_ms": 697}
+{"ts": "2026-12-04T07:37:26.699+00:00", "sig": "canal1_11111", "ev": "ai_intent", "price": 3638.73, "positions": "none", "actions": ["INFORMATIONAL"], "fractions": [null], "confidences": [0.99], "reasonings": ["Local fast-path: obvious chatter"], "dry_run": false}
+{"ts": "2026-12-04T07:38:03.869+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T07:38:03"}
+{"ts": "2026-12-04T07:38:24.089+00:00", "sig": "canal1_11112", "ev": "handler_entry", "kind": "new", "channel": "canal1", "msg_type": "text", "sticker_id": null, "text_preview": "Today is NFP biggest news event \ud83d\uddde\ufe0f  |  |  | Get ready let\u2019s make good money today during NFP", "has_reply": false, "reply_to_msg_id": null, "tg_ts": "2026-12-04T07:38:23+00:00", "handler_entry_ts": "2026-12-04T07:38:24.089", "telegram_to_handler_ms": 1089}
+{"ts": "2026-12-04T07:38:24.091+00:00", "sig": "canal1_11112", "ev": "ai_intent", "price": 3639.26, "positions": "none", "actions": ["INFORMATIONAL"], "fractions": [null], "confidences": [0.99], "reasonings": ["Local fast-path: obvious chatter"], "dry_run": false}
+{"ts": "2026-12-04T07:38:28.350+00:00", "sig": "canal1_11112", "ev": "handler_entry", "kind": "poll_new", "channel": "canal1", "msg_type": "text", "sticker_id": null, "text_preview": "Today is NFP biggest news event \ud83d\uddde\ufe0f  |  |  | Get ready let\u2019s make good money today during NFP", "has_reply": false, "reply_to_msg_id": null, "tg_ts": "2026-12-04T07:38:23+00:00", "handler_entry_ts": "2026-12-04T07:38:28.350", "telegram_to_handler_ms": 5350}
+{"ts": "2026-12-04T07:43:03.874+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T07:43:03"}
+{"ts": "2026-12-04T07:48:03.888+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T07:48:03"}
+{"ts": "2026-12-04T07:53:03.903+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T07:53:03"}
+{"ts": "2026-12-04T07:58:03.919+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T07:58:03"}
+{"ts": "2026-12-04T08:03:03.925+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T08:03:03"}
+{"ts": "2026-12-04T08:07:12.510+00:00", "sig": "bot", "ev": "mt5_connection_beat", "connected": true, "uptime_in_state_sec": 43257.0, "utc": "2026-12-04T08:07:12"}
+{"ts": "2026-12-04T08:08:03.934+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T08:08:03"}
+{"ts": "2026-12-04T08:09:14.386+00:00", "sig": "canal1_11113", "ev": "handler_entry", "kind": "poll_new", "channel": "canal1", "msg_type": "text", "sticker_id": null, "text_preview": "BUY XAUUSD", "has_reply": false, "reply_to_msg_id": null, "tg_ts": "2026-12-04T08:09:15+00:00", "handler_entry_ts": "2026-12-04T08:09:14.386", "telegram_to_handler_ms": -613}
+{"ts": "2026-12-04T08:09:15.274+00:00", "sig": "canal1_11113", "ev": "ai_intent", "price": 3639.3, "positions": "none", "actions": ["OPEN_BUY"], "fractions": [null], "confidences": [1.0], "reasonings": ["Direct command to buy XAUUSD."], "dry_run": false}
+{"ts": "2026-12-04T08:09:15.276+00:00", "sig": "canal1_11113", "ev": "ai_action", "action": "OPEN_BUY", "label": "OPEN", "direction": "BUY", "confidence": 1.0, "reasoning": "Direct command to buy XAUUSD.", "dry_run": false, "positions_before": "none"}
+{"ts": "2026-12-04T08:09:15.290+00:00", "sig": "canal1_11113", "ev": "ai_risk_sizing", "action": "OPEN_BUY", "adding": false, "ok": true, "lot": 2.73, "reason": null, "equity": 547.71, "currency": "USC", "risk_percent": 1.0, "max_risk_percent": 3.0, "budget": 5.4771, "used": 0.0, "cap": 0.0, "distance": 2.0, "entry": 3639.35}
+{"ts": "2026-12-04T08:09:15.292+00:00", "sig": "canal1_11113", "ev": "mt5_order_requested", "order_kind": "market", "direction": "BUY", "lot": 2.73, "requested_price": 3639.35, "sl": null, "tp": null, "magic": 20260421, "comment": "c1_11113", "deviation": 30}
+{"ts": "2026-12-04T08:09:15.624+00:00", "sig": "canal1_11113", "ev": "mt5_order_result", "order_kind": "market", "direction": "BUY", "requested_price": 3639.35, "retcode": 10019, "comment": "No money", "order": 0, "deal": 0, "volume": 0.0, "price": 0.0, "bid": 0.0, "ask": 0.0, "request_id": 4076337466}
+{"ts": "2026-12-04T08:09:15.630+00:00", "sig": "canal1_11113", "ev": "ai_open_failed", "action": "OPEN_BUY", "direction": "BUY"}
+{"ts": "2026-12-04T08:09:16.295+00:00", "sig": "bot", "ev": "notify_sent", "method": "bot_api", "chat_id": "1129928478", "status": 200, "text_preview": "\u274c AI OPEN BUY failed \u2014 MT5 returned no fill. Check the terminal.", "text_len": 64}
+{"ts": "2026-12-04T08:09:17.195+00:00", "sig": "canal1_11113", "ev": "handler_entry", "kind": "new", "channel": "canal1", "msg_type": "text", "sticker_id": null, "text_preview": "BUY XAUUSD", "has_reply": false, "reply_to_msg_id": null, "tg_ts": "2026-12-04T08:09:15+00:00", "handler_entry_ts": "2026-12-04T08:09:17.195", "telegram_to_handler_ms": 2195}
+{"ts": "2026-12-04T08:10:39.602+00:00", "sig": "canal1_11114", "ev": "handler_entry", "kind": "poll_new", "channel": "canal1", "msg_type": "text", "sticker_id": null, "text_preview": "SL - 3629.641", "has_reply": false, "reply_to_msg_id": null, "tg_ts": "2026-12-04T08:10:40+00:00", "handler_entry_ts": "2026-12-04T08:10:39.602", "telegram_to_handler_ms": -397}
+{"ts": "2026-12-04T08:10:40.548+00:00", "sig": "canal1_11114", "ev": "ai_intent", "price": 3641.53, "positions": "none", "actions": ["SET_SL"], "fractions": [null], "confidences": [1.0], "reasonings": ["Direct SL instruction with a price."], "dry_run": false}
+{"ts": "2026-12-04T08:10:40.549+00:00", "sig": "canal1_11114", "ev": "ai_action", "action": "SET_SL", "price": 3629.641, "confidence": 1.0, "reasoning": "Direct SL instruction with a price.", "dry_run": false, "positions_before": "none"}
+{"ts": "2026-12-04T08:10:41.060+00:00", "sig": "bot", "ev": "notify_sent", "method": "bot_api", "chat_id": "1129928478", "status": 200, "text_preview": "\u26a0\ufe0f AI detected SET_SL 3629.641 but there are no open positions \u2014 ignored.", "text_len": 73}
+{"ts": "2026-12-04T08:10:46.129+00:00", "sig": "canal1_11114", "ev": "handler_entry", "kind": "new", "channel": "canal1", "msg_type": "text", "sticker_id": null, "text_preview": "SL - 3629.641", "has_reply": false, "reply_to_msg_id": null, "tg_ts": "2026-12-04T08:10:40+00:00", "handler_entry_ts": "2026-12-04T08:10:46.129", "telegram_to_handler_ms": 6129}
+{"ts": "2026-12-04T08:12:28.683+00:00", "sig": "canal1_11115", "ev": "handler_entry", "kind": "poll_new", "channel": "canal1", "msg_type": "text", "sticker_id": null, "text_preview": "+50 pips running \ud83d\udd25", "has_reply": false, "reply_to_msg_id": null, "tg_ts": "2026-12-04T08:12:29+00:00", "handler_entry_ts": "2026-12-04T08:12:28.683", "telegram_to_handler_ms": -316}
+{"ts": "2026-12-04T08:12:28.685+00:00", "sig": "canal1_11115", "ev": "ai_intent", "price": 3640.98, "positions": "none", "actions": ["INFORMATIONAL"], "fractions": [null], "confidences": [0.99], "reasonings": ["Local fast-path: obvious chatter"], "dry_run": false}
+{"ts": "2026-12-04T08:12:35.565+00:00", "sig": "canal1_11115", "ev": "handler_entry", "kind": "new", "channel": "canal1", "msg_type": "text", "sticker_id": null, "text_preview": "+50 pips running \ud83d\udd25", "has_reply": false, "reply_to_msg_id": null, "tg_ts": "2026-12-04T08:12:29+00:00", "handler_entry_ts": "2026-12-04T08:12:35.565", "telegram_to_handler_ms": 6565}
+{"ts": "2026-12-04T08:13:03.950+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T08:13:03"}
+{"ts": "2026-12-04T08:18:03.956+00:00", "sig": "bot", "ev": "heartbeat", "open_signals": 0, "utc": "2026-12-04T08:18:03"}
