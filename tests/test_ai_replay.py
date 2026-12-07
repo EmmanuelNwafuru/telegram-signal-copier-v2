@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 import ai_intent
+import config
 
 CASES_FILE = (Path(__file__).parent / "fixtures" / "ai_intent"
               / "replay_cases.jsonl")
@@ -41,6 +42,36 @@ def test_replay_case(case):
         assert out[0]["price"] == pytest.approx(case["expected_price"])
     if "expected_fraction" in case:
         assert out[0]["fraction"] == case["expected_fraction"]
+
+
+def test_pip_running_close_all_reaches_the_model(monkeypatch):
+    """"220 pip running, close all now" must be seen by the AI.
+
+    Regression: a local "pips -> chatter" regex used to mark it
+    INFORMATIONAL before Gemini was called, so the close-all command was
+    silently dropped.
+    """
+    seen = []
+
+    class FakeModels:
+        def generate_content(self, model, contents):
+            seen.append(contents)
+            return type("R", (), {"text": '[{"action":"CLOSE_ALL",'
+                                          '"confidence":1.0,'
+                                          '"reasoning":"close all"}]'})()
+
+    monkeypatch.setattr(ai_intent, "_client",
+                        type("C", (), {"models": FakeModels()})())
+    monkeypatch.setattr(ai_intent, "_throttle", lambda: None)
+    monkeypatch.setattr(config, "AI_MODEL", "model-a")
+    monkeypatch.setattr(config, "AI_FALLBACK_MODELS", [])
+
+    out = ai_intent.classify_intent(
+        "220 pip running, close all now", 3775.0,
+        "BUY canal1_356 tickets=[1554902447]")
+
+    assert seen, "message never reached the model"
+    assert out[0]["action"] == "CLOSE_ALL"
 
 
 def test_prompt_file_exists_for_active_version():

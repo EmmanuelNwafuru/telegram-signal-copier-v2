@@ -78,22 +78,12 @@ def _load_prompt(version: str) -> str:
 
 PROMPT = _load_prompt(PROMPT_VERSION)
 
-# Obvious chatter is filtered locally to protect the free-tier Gemini quota
-# (10 requests/minute on gemini-2.5-flash-lite). Anything that could be a trade
-# still goes to Gemini.
-_CHATTER = (
-    r"^\+?\s*\d[\d,.]*\s*(pips?)?\b",
-    r"\bgood morning\b", r"\bgood evening\b", r"\bcongratulations\b",
-    r"\bdrop reactions\b", r"\bsend (?:your )?results\b",
-    r"\bare we all good\b", r"\bcurrently on the chart\b",
-    r"\bweekly pipcommander vip results\b", r"\bget ready\b",
-    r"\b1 more signal\b", r"\bcalling a signal soon\b",
-)
-
-
-def _fast_informational(text: str) -> bool:
-    t = (text or "").lower().strip()
-    return bool(t) and any(re.search(p, t) for p in _CHATTER)
+# NO local keyword/regex pre-filter decides what a message means.
+# It used to: "+220 pips running, close all now" matched the "pips" chatter
+# pattern and was marked INFORMATIONAL without ever reaching Gemini, so the
+# model never got a chance to see "close all now". The AI must see every
+# message; the deterministic layer only validates its output and enforces
+# risk limits.
 
 
 def _parse_json(raw: str) -> list[dict]:
@@ -206,11 +196,6 @@ def classify_intent(text: str, price=None, positions: str = "none",
     """Synchronous Gemini intent classification. Use via asyncio.to_thread()."""
     if not text or not text.strip():
         return []
-
-    if _fast_informational(text):
-        return [{"action": "INFORMATIONAL", "price": None, "fraction": None,
-                 "confidence": 0.99,
-                 "reasoning": "Local fast-path: obvious chatter"}]
 
     if not PROMPT.strip():
         print(f"[AIIntent] prompt {PROMPT_VERSION} is unavailable - "
