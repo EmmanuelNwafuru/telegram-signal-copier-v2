@@ -77,6 +77,17 @@ AI_FALLBACK_SL_DISTANCE  = _float("AI_FALLBACK_SL_DISTANCE", 2.0)
 # "Start closing" without an explicit fraction means close half the stack.
 AI_PARTIAL_DEFAULT_FRACTION = _float("AI_PARTIAL_DEFAULT_FRACTION", 0.5)
 
+# ─── Stacking ────────────────────────────────────────────────────────────────
+# The risk engine authorizes ONE total lot per action. Instead of opening it
+# as a single position, split it into several legs (e.g. 0.05 -> 5 x 0.01).
+# Benefits: partial closes can take whole legs off, and each leg has its own
+# ticket. The SUM of the legs never exceeds the authorized lot.
+STACKING_ENABLED   = os.getenv("STACKING_ENABLED", "1") == "1"
+STACK_MAX_LEGS     = int(os.getenv("STACK_MAX_LEGS", "10"))
+# 0 = broker minimum lot / no per-leg maximum.
+STACK_LEG_MIN_LOT  = _float("STACK_LEG_MIN_LOT", 0.0)
+STACK_LEG_MAX_LOT  = _float("STACK_LEG_MAX_LOT", 0.0)
+
 # Magic numbers separated by channel. Lets the bot tell, when modifying/
 # closing, which trade came from which channel, and never touch the other channel's
 # trades (nor manual trades, which have a different magic).

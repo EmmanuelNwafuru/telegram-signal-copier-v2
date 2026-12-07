@@ -7,6 +7,8 @@ Telegram signal copier for MetaTrader 5. In **PipCommander mode**, Google Gemini
 - Telegram listener with a 0.5s poller and initial "mark old messages as seen" scan
 - Any number of Telegram channels: `CANAL_1_ID`, `CANAL_2_ID` and `EXTRA_CHANNELS`
 - Gemini intent extraction for entries, TP/SL, partial closes and re-entries
+- Stacked entries: the authorized lot is split into legs (e.g. 0.05 -> 5 x 0.01)
+  so partial closes can take whole legs off; the sum never exceeds the risk cap
 - Versioned prompts (`prompts/`), strict action schema and optional shadow mode
 - Deterministic risk guards (kill switch, spread, max positions, 24h loss limit)
 - MT5 execution with resync, orphan detection, DCA, risk-based sizing and reconciliation
@@ -56,6 +58,9 @@ Telegram signal copier for MetaTrader 5. In **PipCommander mode**, Google Gemini
    | `MAX_OPEN_POSITIONS` | Hard cap on the bot's open positions (`0` = unlimited) |
    | `MAX_DAILY_LOSS_PERCENT` | Rolling 24h realized-loss stop (default 3%) |
    | `MAX_SPREAD_USD` | Maximum allowed spread before blocking entries |
+   | `STACKING_ENABLED=1` | Split each authorized lot into several legs |
+   | `STACK_MAX_LEGS` | Maximum number of legs per stacked entry |
+   | `STACK_LEG_MIN_LOT` / `STACK_LEG_MAX_LOT` | Per-leg bounds (`0` = broker min / no max) |
    | `KILL_SWITCH_FILE` | If this file exists, no new entries are allowed |
    | `MT5_SYMBOL` | Broker symbol, default `XAUUSD-ECNc` |
    | `MT5_SKIP_LOGIN=1` | Reuse the account already logged in to the open terminal |

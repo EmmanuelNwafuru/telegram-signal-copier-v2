@@ -2724,16 +2724,53 @@ async def _ai_open_position(sig_id: str, action: str, msg, raw_text: str,
                      f"Msg: {(raw_text or '')[:140]}")
         return
 
-    comment = f"{config.comment_prefix_for(channel)}_{msg.id}"
-    result = await _run(executor.open_market_with_fill, direction, lot,
-                        None, None, comment, config.magic_for(channel))
-    if not result:
+    # Split the authorized lot into stack legs (0.05 -> 5 x 0.01). The sum of
+    # the legs never exceeds `lot`, which the risk engine already capped.
+    legs = await _run(executor.stack_plan, lot)
+    journal.event(sig_id, "ai_stack_plan", action=action, authorized_lot=lot,
+                  legs=legs, n_legs=len(legs),
+                  max_legs=config.STACK_MAX_LEGS)
+    if not legs:
+        journal.event(sig_id, "ai_open_failed", action=action,
+                      direction=direction, reason="no_stackable_lot")
+        await notify(f"❌ AI {label} {direction} NOT executed — authorized lot "
+                     f"{lot} is below the broker minimum after stacking.")
+        return
+
+    prefix = config.comment_prefix_for(channel)
+    magic = config.magic_for(channel)
+    opened: list[tuple[int, float]] = []
+    opened_lots: list[float] = []
+    for i, leg_lot in enumerate(legs, start=1):
+        # Leg 1 keeps the historical comment exactly (c1_123); extra legs get
+        # _S2, _S3... so a restart can tell intentional stacking apart from a
+        # duplicate order.
+        comment = f"{prefix}_{msg.id}" + (f"_S{i}" if i > 1 else "")
+        result = await _run(executor.open_market_with_fill, direction, leg_lot,
+                            None, None, comment, magic)
+        journal.event(sig_id, "ai_stack_leg", leg=i, n_legs=len(legs),
+                      lot=leg_lot, comment=comment,
+                      ticket=result[0] if result else None,
+                      fill=result[1] if result else None,
+                      ok=bool(result))
+        if result:
+            opened.append(result)
+            opened_lots.append(leg_lot)
+        else:
+            # Keep what was filled: a partial stack is still managed by the
+            # signal. Never retry blindly here.
+            await notify(f"⚠️ AI {label} {direction}: leg {i}/{len(legs)} "
+                         f"failed — continuing with {len(opened)} leg(s).")
+            break
+
+    if not opened:
         journal.event(sig_id, "ai_open_failed", action=action, direction=direction)
         await notify(f"❌ AI {label} {direction} failed — MT5 returned no fill. "
                      f"Check the terminal.")
         return
 
-    ticket, fill = result
+    ticket, fill = opened[0]
+    stack_tickets = [t for t, _ in opened[1:]]
     now = datetime.utcnow()
     sig = Signal(
         channel=channel,
@@ -2741,6 +2778,7 @@ async def _ai_open_position(sig_id: str, action: str, msg, raw_text: str,
         direction=direction,
         market_ticket=ticket,
         market_fill_price=fill,
+        stack_tickets=stack_tickets,
         entry_mode="market_only",
         time_stop_at=None,
         adverse_action=config.STRATEGY_C1_ADVERSE_ACTION,
@@ -2756,7 +2794,9 @@ async def _ai_open_position(sig_id: str, action: str, msg, raw_text: str,
         market_entry_price=fill,
         adverse_action=config.STRATEGY_C1_ADVERSE_ACTION,
     )
-    await notify(f"✅ AI {label} {direction} XAUUSD lot={lot} — ticket {ticket} @ {fill}\n"
+    opened_lot = round(sum(opened_lots), 2)
+    await notify(f"✅ AI {label} {direction} XAUUSD lot={opened_lot} "
+                 f"({len(opened)} leg(s)) — ticket {ticket} @ {fill}\n"
                  f"Riesgo: {sizing.get('risk_percent')}% "
                  f"(cap {sizing.get('max_risk_percent')}%)\n"
                  f"Reason: {reason} (conf {conf:.2f})")
@@ -2829,12 +2869,41 @@ async def _ai_close_partial(sig_id: str, raw_text: str, cl: dict, positions: str
     ok = 0
     failed = 0
     for s in sigs:
-        for t in s.all_filled_tickets:
-            rc = await _run(executor.close_position_partial_rc, t, fraction, s.magic)
+        tickets = s.all_filled_tickets
+        if len(tickets) <= 1:
+            # Single position: trim by volume as before.
+            for t in tickets:
+                rc = await _run(executor.close_position_partial_rc, t,
+                                fraction, s.magic)
+                journal.event(_sig_id(s), "ai_partial_close", ticket=t,
+                              fraction=fraction, retcode=rc, mode="volume")
+                if rc == executor.mt5.TRADE_RETCODE_DONE:
+                    ok += 1
+                else:
+                    failed += 1
+            continue
+
+        # Stacked position: take WHOLE legs off (a 0.01 leg cannot be halved
+        # without the broker rounding it to a full close anyway). Round DOWN:
+        # never close more than the fraction the trader asked for.
+        vols = await _run(executor.position_volumes, tickets)
+        total = sum(vols.values())
+        target = total * fraction
+        closed_vol = 0.0
+        for t in tickets:
+            v = vols.get(t, 0.0)
+            if v <= 0:
+                continue
+            remaining = target - closed_vol
+            if remaining + 1e-9 < v:
+                continue  # this whole leg does not fit in the target
+            rc = await _run(executor.close_position_rc, t, s.magic)
             journal.event(_sig_id(s), "ai_partial_close", ticket=t,
-                          fraction=fraction, retcode=rc)
+                          fraction=fraction, retcode=rc, mode="whole_leg",
+                          leg_volume=v, target_volume=round(target, 4))
             if rc == executor.mt5.TRADE_RETCODE_DONE:
                 ok += 1
+                closed_vol += v
             else:
                 failed += 1
     # The signal stays OPEN: the rest of the stack keeps running until

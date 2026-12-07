@@ -604,6 +604,7 @@ def _resync_orphan_positions():
             sl=g["market_sl"],
             tps=[g["market_tp"]] if g["market_tp"] else [],
             dca_tickets=list(g["dca_tickets"]),
+            stack_tickets=list(g.get("stack_tickets", [])),
             extra_market_tickets=extra_markets,
             time_stop_at=time_stop_at,
             be_at_tp_index=be_at_tp_index,
@@ -630,6 +631,7 @@ def _resync_orphan_positions():
         elapsed_min = (datetime.utcnow() - opened_at).total_seconds() / 60
         print(f"  • {sig_id}: {sig.direction} entry={sig.market_fill_price} "
               f"market={sig.market_ticket} marketB={len(extra_markets)} "
+              f"stack={len(sig.stack_tickets)} "
               f"dcas={len(sig.dca_tickets)} "
               f"opened={opened_at.strftime('%H:%M:%S')} "
               f"({elapsed_min:.0f}min ago) time_stop={time_stop_at} "

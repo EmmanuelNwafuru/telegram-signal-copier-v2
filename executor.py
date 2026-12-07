@@ -48,7 +48,7 @@ def _classify_position_pnls_query(raw):
     return "ok"
 
 
-_RX_ORDER_SIG = re.compile(r"^(DCA_)?c(\d+)_(\d{4,})(?:_[A-Za-z0-9.]+)?")
+_RX_ORDER_SIG = re.compile(r"^(DCA_)?c(\d+)_(\d+)(?:_[A-Za-z0-9.]+)?")
 
 
 def _sig_id_from_order_comment(comment: str | None) -> Optional[str]:
@@ -317,6 +317,81 @@ def lot_for_risk(direction: str, adding: bool = False,
                  sl_price=None) -> Optional[float]:
     """Convenience wrapper: just the lot, or None when no budget exists."""
     return risk_sizing_info(direction, adding, sl_price).get("lot")
+
+
+# ─── Stacking ────────────────────────────────────────────────────────────────
+
+def split_stack(total_lot: float, step: float = 0.01, min_lot: float = 0.01,
+                max_legs: int = 10, leg_max: float = 0.0) -> list[float]:
+    """PURE: splits an authorized total lot into stack legs.
+
+    Rules:
+      * sum(legs) <= total_lot   (never exceeds what the risk engine allowed)
+      * every leg is a multiple of `step` and >= `min_lot`
+      * at most `max_legs` legs
+      * no leg above `leg_max` when leg_max > 0 (the total is capped instead)
+      * [] when even one minimum leg does not fit
+
+    Example: 0.05 with step=min=0.01 -> [0.01, 0.01, 0.01, 0.01, 0.01].
+    """
+    if total_lot <= 0 or step <= 0:
+        return []
+    total_lot = math.floor(total_lot / step + 1e-9) * step
+    if total_lot < min_lot - 1e-9:
+        return []
+    max_legs = max(1, int(max_legs or 1))
+
+    n = min(max_legs, max(1, int(math.floor(total_lot / min_lot + 1e-9))))
+    if leg_max > 0:
+        n = max(n, int(math.ceil(total_lot / leg_max - 1e-9)))
+        n = min(n, max_legs)
+        if n * leg_max < total_lot - 1e-9:
+            # Cannot respect the per-leg cap within max_legs: execute less
+            # than authorized rather than exceed the cap.
+            total_lot = math.floor((n * leg_max) / step + 1e-9) * step
+
+    base = math.floor((total_lot / n) / step + 1e-9) * step
+    if base < min_lot - 1e-9:
+        n = max(1, int(math.floor(total_lot / min_lot + 1e-9)))
+        base = math.floor((total_lot / n) / step + 1e-9) * step
+    if base < min_lot - 1e-9:
+        return []
+
+    legs = [round(base, 8)] * n
+    remainder = round(total_lot - base * n, 8)
+    i = 0
+    while remainder >= step - 1e-9 and i < n * 2:
+        legs[i % n] = round(legs[i % n] + step, 8)
+        remainder = round(remainder - step, 8)
+        i += 1
+    return legs
+
+
+def stack_plan(total_lot: float) -> list[float]:
+    """Splits `total_lot` using the broker's step/min lot and the config."""
+    if not config.STACKING_ENABLED:
+        return [total_lot] if total_lot > 0 else []
+    sym = mt5.symbol_info(config.MT5_SYMBOL)
+    step = getattr(sym, "volume_step", 0.01) or 0.01
+    min_lot = getattr(sym, "volume_min", 0.01) or 0.01
+    leg_min = config.STACK_LEG_MIN_LOT or min_lot
+    leg_min = max(leg_min, min_lot)
+    return split_stack(total_lot, step=step, min_lot=leg_min,
+                       max_legs=config.STACK_MAX_LEGS,
+                       leg_max=config.STACK_LEG_MAX_LOT)
+
+
+def position_volumes(tickets: list[int]) -> dict[int, float]:
+    """Current volume per open ticket (missing tickets are omitted)."""
+    out: dict[int, float] = {}
+    for t in tickets:
+        try:
+            pos = mt5.positions_get(ticket=t)
+            if pos:
+                out[int(t)] = float(pos[0].volume)
+        except Exception:
+            continue
+    return out
 
 
 # ─── Deterministic entry guards (AI cannot override these) ──────────────────
@@ -1000,7 +1075,8 @@ import re as _re_resync
 # _RX_MARKET accepts suffix _rescue or _B/_BN. Without _B resync ignored
 # Market B of double market (canal2_12497 lost +$6.05); _BN covers
 # scale_out mode legs (one market position per TP).
-_RX_MARKET = _re_resync.compile(r"^c(\d+)_(\d+)(?:_rescue|_B\d*)?$")
+# _S2, _S3... are the extra legs of a stacked entry (split by the risk engine).
+_RX_MARKET = _re_resync.compile(r"^c(\d+)_(\d+)(?:_rescue|_B\d*|_S\d+)?$")
 _RX_DCA_NEW = _re_resync.compile(r"^DCA_c(\d+)_(\d+)_")
 _RX_DCA_OLD = _re_resync.compile(r"^DCA_[\d.]+$")
 
@@ -1076,9 +1152,11 @@ def list_open_positions_grouped() -> dict[str, dict]:
         comment = p.comment or ""
         # _B (double market) or _B1.._B4 (scale_out legs) → extra position
         is_market_b = bool(_re_resync.search(r"_B\d*$", comment))
+        # _S2, _S3... → extra legs of a stacked entry
+        is_stack = bool(_re_resync.search(r"_S\d+$", comment))
         is_rescue = "_rescue" in comment
         is_market = (bool(_RX_MARKET.match(comment))
-                     and not is_rescue and not is_market_b)
+                     and not is_rescue and not is_market_b and not is_stack)
         is_dca = bool(_RX_DCA_NEW.match(comment))
 
         if sig_id not in groups:
@@ -1093,6 +1171,7 @@ def list_open_positions_grouped() -> dict[str, dict]:
                 "market_tp": None,
                 "market_open_time": None,  # epoch UTC (MT5 position.time)
                 "extra_market_tickets": [],   # Market B of double market
+                "stack_tickets": [],          # extra legs of a stacked entry
                 "dca_tickets": [],
             }
 
@@ -1116,6 +1195,8 @@ def list_open_positions_grouped() -> dict[str, dict]:
             # Market B of double market — previously ignored (did not match
             # any regex). canal2_12497 lost +$6.05 because of this.
             groups[sig_id]["extra_market_tickets"].append(p.ticket)
+        elif is_stack:
+            groups[sig_id]["stack_tickets"].append(p.ticket)
         elif is_rescue or is_dca:
             groups[sig_id]["dca_tickets"].append(p.ticket)
 

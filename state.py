@@ -64,6 +64,10 @@ class Signal:
     market_fill_price:  Optional[float] = None  # market fill price
     dca_tickets:     list = field(default_factory=list)   # filled limit orders
     pending_tickets: list = field(default_factory=list)   # pending limit orders
+    # Extra legs of a STACKED entry (the risk engine authorized one total lot
+    # and it was split into several smaller market positions). The first leg
+    # lives in market_ticket; every additional leg is listed here.
+    stack_tickets:   list = field(default_factory=list)
 
     # ─── Double Market: ADDITIONAL market tickets beyond market_ticket ───────
     # When STRATEGY_DOUBLE_MARKET_ENABLED is active, we open a second
@@ -193,6 +197,7 @@ class Signal:
         if self.market_ticket:
             tickets.append(self.market_ticket)
         tickets.extend(self.extra_market_tickets)
+        tickets.extend(self.stack_tickets)
         tickets.extend(self.dca_tickets)
         return tickets
 
