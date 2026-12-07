@@ -5,8 +5,13 @@ Telegram signal copier for MetaTrader 5. In **PipCommander mode**, Google Gemini
 ## Features
 
 - Telegram listener with a 0.5s poller and initial "mark old messages as seen" scan
+- Any number of Telegram channels: `CANAL_1_ID`, `CANAL_2_ID` and `EXTRA_CHANNELS`
 - Gemini intent extraction for entries, TP/SL, partial closes and re-entries
+- Versioned prompts (`prompts/`), strict action schema and optional shadow mode
+- Deterministic risk guards (kill switch, spread, max positions, 24h loss limit)
 - MT5 execution with resync, orphan detection, DCA, risk-based sizing and reconciliation
+- Startup recovery: adopts open positions/pending orders and reconciles order
+  intents that were sent but whose result was never recorded (crash/reboot safe)
 - Auto-restarting watcher that pulls new commits and uploads session data
 - Notifications through Telethon or the Telegram Bot API
 
@@ -40,11 +45,18 @@ Telegram signal copier for MetaTrader 5. In **PipCommander mode**, Google Gemini
    | --- | --- |
    | `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, `TELEGRAM_PHONE` | Telegram user account |
    | `CANAL_1_ID` | Source channel ID (negative ID); `CANAL_2_ID=0` disables channel 2 |
+   | `EXTRA_CHANNELS` | More channels as `name:chat_id:mode`, comma separated (`ai`, `legacy` or `shadow`) |
    | `GOOGLE_API_KEY` | Gemini API key |
    | `AI_INTENT_MODE=1` | Enable PipCommander interpretation of every message |
    | `AI_MODEL` | Gemini model, default `gemini-2.5-flash-lite` |
    | `AI_DRY_RUN=1` | Set to `0` only when ready to place real trades |
    | `AI_MIN_CONFIDENCE=0.85` | Minimum Gemini confidence before acting |
+   | `AI_PROMPT_VERSION` | Prompt file in `prompts/`, default `pipcommander_v1` |
+   | `AI_SHADOW_MODE=1` | Classify and journal without executing |
+   | `MAX_OPEN_POSITIONS` | Hard cap on the bot's open positions (`0` = unlimited) |
+   | `MAX_DAILY_LOSS_PERCENT` | Rolling 24h realized-loss stop (default 3%) |
+   | `MAX_SPREAD_USD` | Maximum allowed spread before blocking entries |
+   | `KILL_SWITCH_FILE` | If this file exists, no new entries are allowed |
    | `MT5_SYMBOL` | Broker symbol, default `XAUUSD-ECNc` |
    | `MT5_SKIP_LOGIN=1` | Reuse the account already logged in to the open terminal |
    | `RISK_PERCENT` | Risk used by AI mode to size lots |

@@ -1,0 +1,13 @@
+{"name": "chatter", "model_output": "[{\"action\":\"INFORMATIONAL\",\"confidence\":0.9,\"reasoning\":\"good morning\"}]", "expected_actions": ["INFORMATIONAL"]}
+{"name": "direct buy lower-case action", "model_output": "[{\"action\":\"open_buy\",\"confidence\":0.95,\"reasoning\":\"direct command\"}]", "expected_actions": ["OPEN_BUY"]}
+{"name": "sl with comma price", "model_output": "[{\"action\":\"SET_SL\",\"price\":\"3,492.216\",\"confidence\":0.9,\"reasoning\":\"sl level\"}]", "expected_actions": ["SET_SL"], "expected_price": 3492.216}
+{"name": "sl without price is rejected", "model_output": "[{\"action\":\"SET_SL\",\"confidence\":0.9,\"reasoning\":\"sl only\"}]", "expected_actions": ["INFORMATIONAL"], "expected_rejected": ["missing_price"]}
+{"name": "unknown action is rejected", "model_output": "[{\"action\":\"HEDGE_NOW\",\"confidence\":0.9}]", "expected_actions": ["INFORMATIONAL"], "expected_rejected": ["unknown_action"]}
+{"name": "conflicting directions cancel", "model_output": "[{\"action\":\"OPEN_BUY\",\"confidence\":0.9},{\"action\":\"OPEN_SELL\",\"confidence\":0.9}]", "expected_actions": ["INFORMATIONAL", "INFORMATIONAL"], "expected_rejected": ["conflicting_direction", "conflicting_direction"]}
+{"name": "confidence out of range", "model_output": "[{\"action\":\"OPEN_SELL\",\"confidence\":1.5}]", "expected_actions": ["INFORMATIONAL"], "expected_rejected": ["confidence_out_of_range"]}
+{"name": "confidence missing", "model_output": "[{\"action\":\"OPEN_SELL\"}]", "expected_actions": ["INFORMATIONAL"], "expected_rejected": ["invalid_confidence"]}
+{"name": "close all", "model_output": "[{\"action\":\"CLOSE_ALL\",\"confidence\":0.99,\"reasoning\":\"done\"}]", "expected_actions": ["CLOSE_ALL"]}
+{"name": "partial close with fraction", "model_output": "[{\"action\":\"CLOSE_PARTIAL\",\"fraction\":0.5,\"confidence\":0.9}]", "expected_actions": ["CLOSE_PARTIAL"], "expected_fraction": 0.5}
+{"name": "partial close bad fraction keeps action", "model_output": "[{\"action\":\"CLOSE_PARTIAL\",\"fraction\":2.0,\"confidence\":0.9}]", "expected_actions": ["CLOSE_PARTIAL"], "expected_fraction": null}
+{"name": "add sell", "model_output": "[{\"action\":\"ADD_SELL\",\"confidence\":0.88}]", "expected_actions": ["ADD_SELL"]}
+{"name": "fenced json", "model_output": "```json\n[{\"action\":\"SET_TP\",\"price\":3600.5,\"confidence\":0.8}]\n```", "expected_actions": ["SET_TP"], "expected_price": 3600.5}

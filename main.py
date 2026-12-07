@@ -523,8 +523,15 @@ def _resync_orphan_positions():
         print(f"[Resync] error querying MT5: {e}")
         return
 
+    try:
+        pending_orders = executor.list_pending_orders_grouped()
+    except Exception as e:
+        print(f"[Resync] error querying pending orders: {e}")
+        pending_orders = {}
+
     if not groups:
         print("[Resync] no orphan positions in MT5. OK.")
+        _recover_pending_orders({}, pending_orders)
         return
 
     from datetime import datetime, timezone, timedelta
@@ -547,6 +554,7 @@ def _resync_orphan_positions():
         print(f"[Resync] could not calculate server offset ({e}), assuming 0")
 
     print(f"[Resync] found {len(groups)} orphan signals in MT5:")
+    resynced: dict[str, object] = {}
     for sig_id, g in groups.items():
         # Rebuild the real entry timestamp from MT5 (not datetime.utcnow,
         # which reset the clock and broke the time-stop). Without this, a
@@ -568,8 +576,14 @@ def _resync_orphan_positions():
 
         # Re-apply per-channel defenses: time-stop notify and auto BE.
         # Without this, orphan positions had no time-stop or BE after a
-        # restart, exposed indefinitely.
-        if g["channel"] == "canal2":
+        # restart, exposed indefinitely. AI-mode channels manage positions
+        # from the channel messages, exactly like _ai_open_position does
+        # (time_stop_at=None, no BE), so no strategy clock is re-armed.
+        _spec = config.channel_by_name(g["channel"])
+        if _spec is not None and _spec.mode == "ai":
+            ts_min = 0
+            be_idx_cfg = -1
+        elif g["channel"] == "canal2":
             ts_min = config.STRATEGY_C2_TIME_STOP_MIN
             be_idx_cfg = config.STRATEGY_C2_BE_TP_INDEX
         else:
@@ -601,6 +615,17 @@ def _resync_orphan_positions():
         sig.dca_placed = True  # already open, don't open more
         sig.status = "open"
         state.add(sig)
+        resynced[sig_id] = sig
+        duplicates = g.get("duplicate_market_tickets") or []
+        if duplicates:
+            journal.anomaly(
+                sig_id, "recovery", "critical",
+                f"multiple MARKET positions for the same signal after restart "
+                f"(tickets={duplicates}). All were adopted so they stay "
+                f"managed, but this usually means a duplicate entry.",
+                duplicate_tickets=duplicates,
+                market_ticket=sig.market_ticket,
+                n_extra_markets=len(extra_markets))
         elapsed_min = (datetime.utcnow() - opened_at).total_seconds() / 60
         print(f"  • {sig_id}: {sig.direction} entry={sig.market_fill_price} "
               f"market={sig.market_ticket} marketB={len(extra_markets)} "
@@ -631,6 +656,45 @@ def _resync_orphan_positions():
                           be_at_tp_index=be_at_tp_index)
         except Exception:
             pass
+
+    _recover_pending_orders(resynced, pending_orders)
+
+
+def _recover_pending_orders(resynced: dict, pending_orders: dict):
+    """Re-attaches pending MT5 orders to their signals after a restart.
+
+    Limit entries left waiting in MT5 survive a bot restart, but the bot's
+    in-memory signal (and its pending_tickets) does not. Attaching them back
+    means management messages (time-stop, close) can cancel them too.
+    Orders that cannot be tied to a tracked signal are reported, never
+    silently ignored.
+    """
+    if not pending_orders:
+        return
+    for sig_id, orders in pending_orders.items():
+        tickets = [o["ticket"] for o in orders]
+        sig = resynced.get(sig_id)
+        if sig is not None:
+            for t in tickets:
+                if t not in sig.pending_tickets:
+                    sig.pending_tickets.append(t)
+            print(f"[Resync] {sig_id}: re-attached {len(tickets)} pending order(s)")
+            try:
+                journal.event(sig_id, "startup_pending_orders_attached",
+                              tickets=tickets)
+            except Exception:
+                pass
+        else:
+            print(f"[Resync] ⚠ {sig_id}: pending order(s) {tickets} with no "
+                  f"tracked signal")
+            try:
+                journal.anomaly(
+                    sig_id, "recovery", "warning",
+                    f"pending order(s) in MT5 without a tracked signal after "
+                    f"restart: {tickets}. They can still fill unmanaged.",
+                    tickets=tickets)
+            except Exception:
+                pass
 
 
 def _finalize_journal_orphans():
@@ -698,7 +762,7 @@ def _finalize_journal_orphans():
         print(f"[OrphanFinalizer] error querying MT5: {e}")
         return
 
-    rx = _re.compile(r"(?:DCA_)?c([12])_(\d+)")
+    rx = _re.compile(r"(?:DCA_)?c(\d+)_(\d+)")
     pos_deals = defaultdict(list)
     for d in deals:
         pos_deals[d.position_id].append(d)
@@ -707,7 +771,8 @@ def _finalize_journal_orphans():
         for d in dl:
             m = rx.match(d.comment or "")
             if m:
-                pos_to_sig[pid] = f"canal{m.group(1)}_{m.group(2)}"
+                pos_to_sig[pid] = (f"{executor._channel_from_prefix(int(m.group(1)))}"
+                                   f"_{m.group(2)}")
                 break
 
     # P&L and status per signal
@@ -802,12 +867,25 @@ async def main():
     # accounting no longer balances (audit 2026-05-16).
     _finalize_journal_orphans()
 
+    # Reconcile order intents that were sent but whose result was never
+    # recorded (crash/reboot/network loss mid-order). Without this the bot
+    # cannot know whether a trade was already placed and could duplicate it.
+    try:
+        executor.reconcile_unresolved_intents()
+    except Exception as e:
+        print(f"[Recovery] reconciliation error: {e}")
+        journal.anomaly("bot", "recovery", "critical",
+                        f"startup intent reconciliation crashed: "
+                        f"{type(e).__name__}: {e}")
+
     # Start Telethon
     await client.start(phone=config.TELEGRAM_PHONE)
     me = await client.get_me()
     print(f"\n[Telegram] Connected as: {me.first_name} (@{me.username})")
-    print(f"[Telegram] Listening to Channel 1 (ID={config.CANAL_1_ID})")
-    print(f"[Telegram] Listening to Channel 2 (ID={config.CANAL_2_ID})")
+    for ch in config.CHANNELS:
+        if ch.enabled:
+            print(f"[Telegram] Listening to {ch.name} "
+                  f"(ID={ch.chat_id}, mode={ch.mode})")
     if config.AI_INTENT_MODE:
         print(f"[AI] PipCommander mode active — Gemini ({config.AI_MODEL}) "
               f"interprets every message. DRY_RUN={config.AI_DRY_RUN} "

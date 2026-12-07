@@ -11,9 +11,11 @@ Actions:
 
 import asyncio
 import json
+import os
 import re
 import threading
 import time
+from pathlib import Path
 
 from google import genai
 
@@ -57,62 +59,24 @@ ALLOWED = {
     "SET_SL", "SET_TP", "CLOSE_PARTIAL", "CLOSE_ALL", "INFORMATIONAL",
 }
 
-PROMPT = """You are the trade-intent parser for an MT5 XAUUSD Telegram copier.
-The channel is PipCommander VIP. Messages are short and informal. The AI is the
-source of truth: infer the trader's intent from context, not rigid templates.
+# Prompts are versioned files under prompts/. Never edit a version in place
+# once it has been evaluated: add pipcommander_v2.txt and switch
+# AI_PROMPT_VERSION so every journal entry keeps pointing at the exact
+# prompt that produced it.
+PROMPT_VERSION = os.getenv("AI_PROMPT_VERSION", "pipcommander_v1")
+_PROMPTS_DIR = Path(__file__).parent / "prompts"
 
-Return ONLY a JSON array. Each item:
-{"action": "ACTION", "price": null_or_number, "fraction": null_or_0_to_1, "confidence": 0.0_to_1.0, "reasoning": "brief"}
 
-ALLOWED ACTIONS:
-- OPEN_BUY / OPEN_SELL: a NEW market trade is being called now.
-  Examples: "BUY XAUUSD", "SELL XAUUSD", "SELL XAUUSD AGIAN", "New sells" when no position is open.
-- ADD_BUY / ADD_SELL: increase exposure in the SAME direction as open positions.
-  Examples: "Add more sells now", "You can add more sells", "New sells" when already short,
-  "Stack more", "Keep adding", "Add another".
-- SET_SL: set stop loss for open positions. price = the number after SL.
-  Example: "SL - 3492.216" -> price 3492.216
-- SET_TP: set take profit for open positions. price = the number after TP.
-  Examples: "TP - 3600.78", "My TP: 3548.77" -> price 3600.78 / 3548.77
-- CLOSE_PARTIAL: reduce exposure but KEEP the rest of the stack open.
-  fraction = portion to close (0.5 = half, 0.25 = a quarter).
-  Examples: "Start closing", "Start closing trades", "Start closing your positions",
-  "Close some", "Close half", "Close a quarter". If no fraction is stated, use 0.5.
-- CLOSE_ALL: ONLY a direct command to close everything.
-  Examples: "Close all", "Close all positions", "Close everything",
-  "TP HIT / We are done for the week". Never use CLOSE_ALL for "start closing".
-- INFORMATIONAL: no executable action. Progress chatter, results, requests to send results,
-  greetings, warnings without a direct order, optional suggestions for other traders.
-  Examples: "+100 pips running", "Good morning traders", "Send results to @pipcommander",
-  "Don't be greedy", "If you are still holding make sure you have adjusted SL",
-  "You can secure some positions", "Gold is having momentum", "Still on the sell".
+def _load_prompt(version: str) -> str:
+    path = _PROMPTS_DIR / f"{version}.txt"
+    try:
+        return path.read_text(encoding="utf-8")
+    except Exception as e:
+        print(f"[AIIntent] ERROR: cannot load prompt {path}: {e}")
+        return ""
 
-STACKING RULES (important):
-- PipCommander STACKS trades. One signal does NOT mean the whole stack opens at once.
-- On OPEN_* open exactly ONE position. On every later ADD_* message add exactly ONE
-  more position in the same direction. Never invent several positions from one message.
-- Stacking often happens over minutes or hours as price keeps moving; each add arrives
-  as its own message. "New sells" while already short is an ADD, not a new trend.
-- Total exposure is limited by the account risk settings. The copier sizes each
-  position itself and will skip an add when the risk budget is exhausted.
-- "Start closing" trims the stack (CLOSE_PARTIAL) while the trader waits for price to
-  keep moving. Only an explicit "close all" / "we are done" flattens everything.
 
-CRITICAL RULES:
-- Conservative bias: if unsure, INFORMATIONAL. Never invent a trade.
-- Optional phrases ("you can", "feel free", "if you want", "for anyone who") are INFORMATIONAL, not orders.
-- Conditional phrases ("if X then Y", "watch X") are INFORMATIONAL until a direct follow-up order arrives.
-- "AGIAN" is a typo for "AGAIN" and still means open/add in that direction.
-- Use context to distinguish OPEN vs ADD: if no open positions, "New sells" = OPEN_SELL;
-  if there are already short positions, "New sells" = ADD_SELL.
-- Numbers with commas are prices: "3,548.77" -> 3548.77.
-
-CONTEXT:
-Current XAUUSD price: {price}
-Open positions: {positions}
-
-MESSAGE: "{msg}"
-"""
+PROMPT = _load_prompt(PROMPT_VERSION)
 
 # Obvious chatter is filtered locally to protect the free-tier Gemini quota
 # (10 requests/minute on gemini-2.5-flash-lite). Anything that could be a trade
@@ -145,40 +109,95 @@ def _parse_json(raw: str) -> list[dict]:
     raise ValueError(f"Unexpected Gemini response type: {type(parsed).__name__}")
 
 
+SCHEMA_VERSION = "ai_action_v1"
+
+_LEVEL_ACTIONS = {"SET_SL", "SET_TP"}
+_OPEN_ACTIONS = {"OPEN_BUY", "OPEN_SELL", "ADD_BUY", "ADD_SELL"}
+
+
+def _informational(reasoning: str, rejected: str | None = None) -> dict:
+    item = {"action": "INFORMATIONAL", "price": None, "fraction": None,
+            "confidence": 0.0, "reasoning": reasoning[:200]}
+    if rejected:
+        item["_rejected"] = rejected
+    return item
+
+
+def _parse_price(raw) -> float | None:
+    if raw in (None, ""):
+        return None
+    try:
+        value = float(str(raw).replace(",", "").strip())
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
 def _normalize(items: list[dict]) -> list[dict]:
+    """Validates the model output against the action schema.
+
+    Invalid entries are never executed: they become INFORMATIONAL with a
+    `_rejected` reason so the journal shows exactly what the model got wrong.
+    """
     out = []
     for item in items:
         if not isinstance(item, dict):
+            out.append(_informational("rejected: item is not an object",
+                                      "not_an_object"))
             continue
-        action = str(item.get("action", "")).upper()
-        if action not in ALLOWED:
-            action = "INFORMATIONAL"
-        price = item.get("price")
+        raw_action = str(item.get("action", "")).upper().strip()
+        if raw_action not in ALLOWED:
+            out.append(_informational(f"rejected: unknown action {raw_action!r}",
+                                      "unknown_action"))
+            continue
+        action = raw_action
         try:
-            price = float(str(price).replace(",", "")) if price not in (None, "") else None
+            conf = float(item.get("confidence"))
         except (TypeError, ValueError):
-            price = None
-        try:
-            conf = float(item.get("confidence", 0.5))
-        except (TypeError, ValueError):
-            conf = 0.5
+            out.append(_informational(f"rejected: {action} has invalid confidence",
+                                      "invalid_confidence"))
+            continue
+        if not (0.0 <= conf <= 1.0):
+            out.append(_informational(
+                f"rejected: {action} confidence {conf} out of range",
+                "confidence_out_of_range"))
+            continue
+
+        price = _parse_price(item.get("price"))
+        if action in _LEVEL_ACTIONS and price is None:
+            out.append(_informational(f"rejected: {action} without a valid price",
+                                      "missing_price"))
+            continue
+
         raw_fraction = item.get("fraction")
-        if raw_fraction in (None, ""):
-            fraction = None
-        else:
+        fraction = None
+        if raw_fraction not in (None, ""):
             try:
                 fraction = float(raw_fraction)
                 if not (0.0 < fraction <= 1.0):
                     fraction = None
             except (TypeError, ValueError):
                 fraction = None
+
         out.append({
             "action": action,
             "price": price,
             "fraction": fraction,
-            "confidence": max(0.0, min(1.0, conf)),
+            "confidence": conf,
             "reasoning": str(item.get("reasoning", ""))[:200],
         })
+
+    # Conflict guard: one message cannot simultaneously open/add both a BUY
+    # and a SELL. Executing both would hedge (or double-spend) by accident.
+    has_buy = any(i["action"] in ("OPEN_BUY", "ADD_BUY") for i in out)
+    has_sell = any(i["action"] in ("OPEN_SELL", "ADD_SELL") for i in out)
+    if has_buy and has_sell:
+        for i in out:
+            if i["action"] in _OPEN_ACTIONS:
+                i.update({"action": "INFORMATIONAL", "confidence": 0.0,
+                          "reasoning": "rejected: conflicting BUY and SELL "
+                                       "in one message",
+                          "_rejected": "conflicting_direction"})
     return out
 
 
@@ -192,6 +211,13 @@ def classify_intent(text: str, price=None, positions: str = "none",
         return [{"action": "INFORMATIONAL", "price": None, "fraction": None,
                  "confidence": 0.99,
                  "reasoning": "Local fast-path: obvious chatter"}]
+
+    if not PROMPT.strip():
+        print(f"[AIIntent] prompt {PROMPT_VERSION} is unavailable - "
+              f"message NOT classified")
+        return [{"action": "INFORMATIONAL", "price": None, "fraction": None,
+                 "confidence": 0.0, "reasoning": "Prompt unavailable",
+                 "_gemini_failed": True}]
 
     prompt = (PROMPT.replace("{price}", str(price if price is not None else "n/a"))
                     .replace("{positions}", positions or "none")

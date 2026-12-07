@@ -22,6 +22,8 @@ os.environ.setdefault("TELEGRAM_API_HASH", "test_hash")
 os.environ.setdefault("TELEGRAM_PHONE", "test_telegram_phone")
 os.environ.setdefault("CANAL_1_ID", "-1001000000001")
 os.environ.setdefault("CANAL_2_ID", "-1001000000002")
+# The repo's .env may define extra channels; tests must not depend on it.
+os.environ.setdefault("EXTRA_CHANNELS", "")
 os.environ.setdefault("GOOGLE_API_KEY", "test_key")
 os.environ.setdefault("MT5_LOGIN", "1")
 os.environ.setdefault("MT5_PASSWORD", "test_pwd")

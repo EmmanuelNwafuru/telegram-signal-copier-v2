@@ -1,4 +1,5 @@
 import os
+from dataclasses import dataclass
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -39,6 +40,17 @@ AI_MIN_CONFIDENCE = _float("AI_MIN_CONFIDENCE", 0.85)
 AI_INTENT_MODE    = os.getenv("AI_INTENT_MODE", "1") == "1"
 # PipCommander sends SL/TP after the entry, so entries start naked on purpose.
 AI_ALLOW_NAKED    = os.getenv("AI_ALLOW_NAKED", "1") == "1"
+# Shadow mode: AI classifies and journals every message but NEVER executes.
+# Use it to evaluate a prompt/model on real traffic before trusting it.
+AI_SHADOW_MODE    = os.getenv("AI_SHADOW_MODE", "0") == "1"
+
+# ─── Deterministic risk guards (checked before every AI entry) ──────────────
+# 0 = unlimited. These are hard limits: the AI can never override them.
+MAX_OPEN_POSITIONS     = int(os.getenv("MAX_OPEN_POSITIONS", "0"))
+MAX_DAILY_LOSS_PERCENT = _float("MAX_DAILY_LOSS_PERCENT", 3.0)
+MAX_SPREAD_USD         = _float("MAX_SPREAD_USD", 1.0)
+# If this file exists, no new entries are allowed (manual kill switch).
+KILL_SWITCH_FILE       = os.getenv("KILL_SWITCH_FILE", "data/KILL_SWITCH")
 
 # MT5
 MT5_LOGIN    = _int("MT5_LOGIN")
@@ -66,11 +78,137 @@ MT5_MAGIC_CANAL2 = 20260422
 MT5_MAGIC = MT5_MAGIC_CANAL2  # compatibility alias (old code)
 
 
+# ─── Channel registry ────────────────────────────────────────────────────────
+# The bot used to hardcode exactly two channels (CANAL_1_ID / CANAL_2_ID).
+# This registry keeps those two working while allowing any number of extra
+# channels via EXTRA_CHANNELS.
+#
+# EXTRA_CHANNELS format (comma separated):
+#     name:chat_id[:mode]
+#   name    unique short name, used in signal ids and MT5 comments
+#   chat_id Telegram chat id (negative for groups/channels)
+#   mode    "ai" (default) | "legacy" | "shadow"
+#           ai     → every message goes through the AI intent pipeline
+#           legacy → the deterministic canal1/canal2 flows
+#           shadow → observe and journal only, never trade
+#
+# Example:
+#     EXTRA_CHANNELS=test:-1001234567890:ai,backup:-1009876543210:shadow
+#
+# Comment prefixes are c1, c2, c3... and magics are assigned per channel so
+# positions can always be traced back to their source channel.
+
+@dataclass(frozen=True)
+class ChannelSpec:
+    name: str
+    chat_id: int
+    mode: str = "ai"       # "ai" | "legacy" | "shadow"
+    magic: int = 0
+    prefix: str = ""      # MT5 comment prefix, e.g. "c1"
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.chat_id)
+
+
+def _parse_extra_channels(raw: str) -> list[tuple[str, int, str]]:
+    out = []
+    for item in (raw or "").split(","):
+        item = item.strip()
+        if not item:
+            continue
+        parts = item.split(":")
+        if len(parts) < 2:
+            continue
+        name = parts[0].strip()
+        try:
+            chat_id = int(parts[1])
+        except ValueError:
+            continue
+        mode = (parts[2].strip().lower() if len(parts) > 2 else "ai")
+        if mode not in ("ai", "legacy", "shadow"):
+            mode = "ai"
+        if chat_id and name:
+            out.append((name, chat_id, mode))
+    return out
+
+
+def _build_channels() -> list[ChannelSpec]:
+    specs: list[ChannelSpec] = []
+    extra_count = 0
+
+    def add(name: str, chat_id: int, mode: str) -> None:
+        nonlocal extra_count
+        # Prefixes/magics are FIXED per name, not per position in the list.
+        # Otherwise disabling canal2 would make the next channel reuse its
+        # "c2" prefix and old canal2 positions would be mis-attributed.
+        if name == "canal1":
+            magic, prefix = MT5_MAGIC_CANAL1, "c1"
+        elif name == "canal2":
+            magic, prefix = MT5_MAGIC_CANAL2, "c2"
+        else:
+            magic, prefix = 20260430 + extra_count, f"c{3 + extra_count}"
+            extra_count += 1
+        specs.append(ChannelSpec(name=name, chat_id=chat_id, mode=mode,
+                                 magic=magic, prefix=prefix))
+
+    # Channel 1 keeps its original meaning: PipCommander / AI source when
+    # AI_INTENT_MODE is on, otherwise the legacy deterministic flow.
+    add("canal1", CANAL_1_ID, "ai" if AI_INTENT_MODE else "legacy")
+    if CANAL_2_ID:
+        add("canal2", CANAL_2_ID, "legacy")
+    for name, chat_id, mode in _parse_extra_channels(
+            os.getenv("EXTRA_CHANNELS", "")):
+        if name in {s.name for s in specs}:
+            continue
+        add(name, chat_id, mode)
+    return specs
+
+
+CHANNELS: list[ChannelSpec] = _build_channels()
+CHANNELS_BY_NAME: dict[str, ChannelSpec] = {c.name: c for c in CHANNELS}
+CHANNELS_BY_ID: dict[int, ChannelSpec] = {
+    c.chat_id: c for c in CHANNELS if c.enabled
+}
+# Always include the two historical magics: old positions from a channel that
+# is currently disabled must still be adopted after a restart.
+CHANNEL_MAGICS: tuple[int, ...] = tuple(
+    dict.fromkeys([MT5_MAGIC_CANAL1, MT5_MAGIC_CANAL2] + [c.magic for c in CHANNELS])
+)
+
+
+def channel_by_name(name: str):
+    return CHANNELS_BY_NAME.get(name)
+
+
+def channel_by_id(chat_id: int):
+    return CHANNELS_BY_ID.get(chat_id)
+
+
+def channel_for_prefix(prefix: str):
+    """Maps a comment prefix ("c1", "c3") to its ChannelSpec."""
+    return next((c for c in CHANNELS if c.prefix == prefix), None)
+
+
 def magic_for(channel: str) -> int:
     """Returns the channel's magic number. Default = canal2 (the more active one)."""
+    spec = CHANNELS_BY_NAME.get(channel)
+    if spec:
+        return spec.magic
     if channel == "canal1":
         return MT5_MAGIC_CANAL1
     return MT5_MAGIC_CANAL2
+
+
+def comment_prefix_for(channel: str) -> str:
+    spec = CHANNELS_BY_NAME.get(channel)
+    if spec:
+        return spec.prefix
+    return "c1" if channel == "canal1" else "c2"
+
+
+def channel_names() -> list[str]:
+    return [c.name for c in CHANNELS]
 
 # Trading
 LOT_SIZE = _float("LOT_SIZE", 0.01)

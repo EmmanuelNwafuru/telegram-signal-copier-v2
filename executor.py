@@ -6,6 +6,8 @@ The listener runs them in an executor thread to avoid blocking the async loop.
 import math
 import os
 import re
+import uuid
+from datetime import datetime, timezone
 
 import MetaTrader5 as mt5
 from typing import Optional
@@ -46,7 +48,7 @@ def _classify_position_pnls_query(raw):
     return "ok"
 
 
-_RX_ORDER_SIG = re.compile(r"^(DCA_)?c([12])_(\d{4,})(?:_[A-Za-z0-9.]+)?")
+_RX_ORDER_SIG = re.compile(r"^(DCA_)?c(\d+)_(\d{4,})(?:_[A-Za-z0-9.]+)?")
 
 
 def _sig_id_from_order_comment(comment: str | None) -> Optional[str]:
@@ -56,7 +58,7 @@ def _sig_id_from_order_comment(comment: str | None) -> Optional[str]:
     m = _RX_ORDER_SIG.match(comment)
     if not m:
         return None
-    return f"canal{m.group(2)}_{m.group(3)}"
+    return f"{_channel_from_prefix(int(m.group(2)))}_{m.group(3)}"
 
 
 def _emit_event(sig_id: Optional[str], ev: str, **ctx):
@@ -308,8 +310,115 @@ def lot_for_risk(direction: str, adding: bool = False,
     return risk_sizing_info(direction, adding, sl_price).get("lot")
 
 
+# ─── Deterministic entry guards (AI cannot override these) ──────────────────
+
+def entry_guard(direction: str) -> dict:
+    """Hard pre-trade checks. Returns {ok, reason, ...details}.
+
+    These checks are deliberately simple and deterministic: kill switch,
+    fresh tick, spread, open positions and rolling 24h realized loss. The AI
+    only decides intent; this decides whether the account is allowed to act.
+    Never raises: on an MT5 error it blocks (fail closed).
+    """
+    info = {"ok": False, "reason": None}
+    try:
+        from pathlib import Path as _Path
+        if _Path(config.KILL_SWITCH_FILE).exists():
+            info["reason"] = f"kill switch active ({config.KILL_SWITCH_FILE})"
+            return info
+
+        tick = mt5.symbol_info_tick(config.MT5_SYMBOL)
+        if tick is None or not tick.bid or not tick.ask:
+            info["reason"] = "no fresh tick"
+            return info
+        spread = round(tick.ask - tick.bid, 3)
+        info["spread"] = spread
+        if config.MAX_SPREAD_USD > 0 and spread > config.MAX_SPREAD_USD:
+            info["reason"] = (f"spread {spread} > max {config.MAX_SPREAD_USD}")
+            return info
+
+        positions = mt5.positions_get() or []
+        ours = [p for p in positions if p.magic in config.CHANNEL_MAGICS]
+        info["open_positions"] = len(ours)
+        if (config.MAX_OPEN_POSITIONS > 0
+                and len(ours) >= config.MAX_OPEN_POSITIONS):
+            info["reason"] = (f"max open positions reached "
+                              f"({len(ours)}/{config.MAX_OPEN_POSITIONS})")
+            return info
+
+        acc = mt5.account_info()
+        if not acc:
+            info["reason"] = "no account info"
+            return info
+        if config.MAX_DAILY_LOSS_PERCENT > 0:
+            from datetime import timedelta
+            since = datetime.now(timezone.utc) - timedelta(hours=24)
+            deals = mt5.history_deals_get(since, datetime.now(timezone.utc)) or []
+            realized = sum((d.profit or 0.0) + (d.swap or 0.0)
+                           + (d.commission or 0.0)
+                           for d in deals if d.entry == 1)
+            limit = -abs(acc.balance * config.MAX_DAILY_LOSS_PERCENT / 100.0)
+            info["realized_24h"] = round(realized, 2)
+            info["daily_loss_limit"] = round(limit, 2)
+            if realized <= limit:
+                info["reason"] = (f"24h realized loss {realized:.2f} reached "
+                                  f"limit {limit:.2f}")
+                return info
+
+        info["ok"] = True
+        return info
+    except Exception as e:
+        info["reason"] = f"guard error: {type(e).__name__}: {e}"
+        return info
+
+
+def _intent_begin(req: dict, label: str) -> Optional[str]:
+    """Durably records an order intent BEFORE sending it to MT5.
+
+    If the process dies (crash, kill, reboot, network loss) between sending
+    the order and recording its result, this entry is the only trace that an
+    order may exist in MT5. The startup reconciliation
+    (reconcile_unresolved_intents) matches these entries against MT5
+    positions/orders/history so a trade is never placed twice after a
+    restart.
+
+    Returns the intent id, or None when the journal is unavailable (the
+    order still proceeds: never block trading because logging failed).
+    """
+    intent_id = uuid.uuid4().hex
+    sig_id = _sig_id_from_order_comment(req.get("comment"))
+    try:
+        import journal as _j_exe
+        _j_exe.event(sig_id or "bot", "mt5_order_intent",
+                     intent_id=intent_id, label=label,
+                     action=req.get("action"), order_type=req.get("type"),
+                     symbol=req.get("symbol"), volume=req.get("volume"),
+                     price=req.get("price"), sl=req.get("sl"),
+                     tp=req.get("tp"), magic=req.get("magic"),
+                     comment=req.get("comment"),
+                     position=req.get("position") or None,
+                     order=req.get("order") or None,
+                     utc=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+    except Exception:
+        return None
+    return intent_id
+
+
+def _intent_finish(intent_id: Optional[str], label: str, res=None,
+                   error: Optional[str] = None) -> None:
+    if not intent_id:
+        return
+    try:
+        import journal as _j_exe
+        _j_exe.event("bot", "mt5_order_intent_result",
+                     intent_id=intent_id, label=label, error=error,
+                     **_result_ctx(res))
+    except Exception:
+        pass
+
+
 def _send_safe(req: dict, label: str):
-    """mt5.order_send with a None guard.
+    """mt5.order_send with a None guard and an execution-intent ledger.
 
     mt5.order_send can return None in disconnection / IPC error
     scenarios with the MT5 terminal. Without this guard, callers doing
@@ -323,7 +432,13 @@ def _send_safe(req: dict, label: str):
     Batch D: when order_send returns None we emit a critical anomaly
     so the failure is recorded in the ledger (previously only print).
     """
-    res = mt5.order_send(req)
+    intent_id = _intent_begin(req, label)
+    try:
+        res = mt5.order_send(req)
+    except Exception as e:
+        _intent_finish(intent_id, label, error=f"{type(e).__name__}: {e}")
+        raise
+    _intent_finish(intent_id, label, res=res)
     if res is None:
         last_err = mt5.last_error()
         print(f"[MT5] {label}: order_send returned None — "
@@ -876,9 +991,22 @@ import re as _re_resync
 # _RX_MARKET accepts suffix _rescue or _B/_BN. Without _B resync ignored
 # Market B of double market (canal2_12497 lost +$6.05); _BN covers
 # scale_out mode legs (one market position per TP).
-_RX_MARKET = _re_resync.compile(r"^c([12])_(\d+)(?:_rescue|_B\d*)?$")
-_RX_DCA_NEW = _re_resync.compile(r"^DCA_c([12])_(\d+)_")
+_RX_MARKET = _re_resync.compile(r"^c(\d+)_(\d+)(?:_rescue|_B\d*)?$")
+_RX_DCA_NEW = _re_resync.compile(r"^DCA_c(\d+)_(\d+)_")
 _RX_DCA_OLD = _re_resync.compile(r"^DCA_[\d.]+$")
+
+
+def _channel_from_prefix(prefix_num: int) -> str:
+    """Maps the numeric comment prefix (c1, c2, c3...) to a channel name.
+
+    The registry assigns prefixes in order, so c1=canal1, c2=canal2, c3=the
+    first extra channel, etc. Falls back to the historical canal1/canal2 names
+    when the registry has no such entry (old positions from a removed channel).
+    """
+    spec = config.channel_for_prefix(f"c{prefix_num}")
+    if spec:
+        return spec.name
+    return f"canal{prefix_num}" if prefix_num in (1, 2) else f"channel{prefix_num}"
 
 
 def _parse_signal_id_from_comment(comment: str) -> Optional[tuple[str, int]]:
@@ -890,10 +1018,10 @@ def _parse_signal_id_from_comment(comment: str) -> Optional[tuple[str, int]]:
         return None
     m = _RX_MARKET.match(comment)
     if m:
-        return (f"canal{m.group(1)}", int(m.group(2)))
+        return (_channel_from_prefix(int(m.group(1))), int(m.group(2)))
     m = _RX_DCA_NEW.match(comment)
     if m:
-        return (f"canal{m.group(1)}", int(m.group(2)))
+        return (_channel_from_prefix(int(m.group(1))), int(m.group(2)))
     return None
 
 
@@ -916,7 +1044,7 @@ def list_open_positions_grouped() -> dict[str, dict]:
     if not positions:
         return {}
 
-    our_magics = (config.MT5_MAGIC_CANAL1, config.MT5_MAGIC_CANAL2)
+    our_magics = config.CHANNEL_MAGICS
     our_positions = [p for p in positions if p.magic in our_magics]
     if not our_positions:
         return {}
@@ -960,14 +1088,21 @@ def list_open_positions_grouped() -> dict[str, dict]:
             }
 
         if is_market:
-            groups[sig_id]["market_ticket"] = p.ticket
-            groups[sig_id]["market_price"] = p.price_open
-            groups[sig_id]["market_sl"] = p.sl if p.sl > 0 else None
-            groups[sig_id]["market_tp"] = p.tp if p.tp > 0 else None
-            # p.time is the UTC epoch of the position open time in MT5.
-            # We need it to reconstruct signal.timestamp after a restart
-            # so the time-stop fires after the correct elapsed time.
-            groups[sig_id]["market_open_time"] = int(p.time) if p.time else None
+            if groups[sig_id]["market_ticket"] is None:
+                groups[sig_id]["market_ticket"] = p.ticket
+                groups[sig_id]["market_price"] = p.price_open
+                groups[sig_id]["market_sl"] = p.sl if p.sl > 0 else None
+                groups[sig_id]["market_tp"] = p.tp if p.tp > 0 else None
+                # p.time is the UTC epoch of the position open time in MT5.
+                # We need it to reconstruct signal.timestamp after a restart
+                # so the time-stop fires after the correct elapsed time.
+                groups[sig_id]["market_open_time"] = int(p.time) if p.time else None
+            else:
+                # A second "market" position for the same signal: keep it
+                # managed instead of silently overwriting the first one.
+                groups[sig_id].setdefault("duplicate_market_tickets", []).append(
+                    p.ticket)
+                groups[sig_id]["extra_market_tickets"].append(p.ticket)
         elif is_market_b:
             # Market B of double market — previously ignored (did not match
             # any regex). canal2_12497 lost +$6.05 because of this.
@@ -991,3 +1126,204 @@ def list_open_positions_grouped() -> dict[str, dict]:
 
     # Step 3: filter groups without a market (we cannot reconstruct a signal without it)
     return {sid: g for sid, g in groups.items() if g["market_ticket"]}
+
+
+def list_pending_orders_grouped() -> dict[str, list[dict]]:
+    """Pending (limit/stop) orders of this bot, grouped by signal id.
+
+    Used at startup so a restart does not forget limit entries that are still
+    waiting in MT5. Without this the bot could re-place the same limits or
+    ignore their fills entirely.
+    """
+    try:
+        orders = mt5.orders_get()
+    except Exception:
+        return {}
+    if not orders:
+        return {}
+    grouped: dict[str, list[dict]] = {}
+    for o in orders:
+        if o.magic not in config.CHANNEL_MAGICS:
+            continue
+        parsed = _parse_signal_id_from_comment(o.comment or "")
+        if parsed is None:
+            continue
+        channel, message_id = parsed
+        grouped.setdefault(f"{channel}_{message_id}", []).append({
+            "ticket": o.ticket,
+            "type": o.type,
+            "volume": o.volume_current,
+            "price_open": o.price_open,
+            "sl": o.sl if o.sl > 0 else None,
+            "tp": o.tp if o.tp > 0 else None,
+            "magic": o.magic,
+            "comment": o.comment,
+        })
+    return grouped
+
+
+# ─── Execution-intent reconciliation (startup) ──────────────────────────────
+#
+# Problem: if the process dies after mt5.order_send() but before the result is
+# recorded, the next run has no idea whether a trade was placed. Resync covers
+# open positions, but not every case (instant close, pending order, rejected
+# request, IPC failure). _send_safe writes an mt5_order_intent BEFORE sending
+# and mt5_order_intent_result after; any intent without a result is matched
+# against MT5 on startup.
+
+def classify_intent_trace(intent: dict, positions=(), orders=(),
+                          history_orders=(), deals=()) -> str:
+    """PURE: classify what happened to an unresolved order intent.
+
+    Returns one of:
+      filled_open    - position is open now
+      pending_open   - pending order is still waiting
+      filled_closed  - order filled and the position already closed
+      rejected_no_trace - order was canceled/rejected/expired, nothing open
+      unknown        - no trace found; do NOT retry blindly
+    """
+    comment = (intent.get("comment") or "").strip()
+    magic = intent.get("magic")
+    position = intent.get("position") or None
+    order = intent.get("order") or None
+    if not comment and not position and not order:
+        return "unknown"
+
+    def _match(obj) -> bool:
+        c = getattr(obj, "comment", None) or ""
+        m = getattr(obj, "magic", None)
+        if magic is not None and m is not None and int(m) != int(magic):
+            return False
+        if comment:
+            return c == comment or (c and comment.startswith(c)) or c.startswith(comment)
+        return True
+
+    for p in positions:
+        if position and getattr(p, "ticket", None) == position:
+            return "filled_open"
+        if _match(p):
+            return "filled_open"
+    for o in orders:
+        if order and getattr(o, "ticket", None) == order:
+            return "pending_open"
+        if _match(o):
+            return "pending_open"
+
+    closed_order_seen = False
+    for ho in history_orders:
+        if not ((order and getattr(ho, "ticket", None) == order) or _match(ho)):
+            continue
+        st = getattr(ho, "state", None)
+        if st in (mt5.ORDER_STATE_CANCELED, mt5.ORDER_STATE_REJECTED,
+                  mt5.ORDER_STATE_EXPIRED):
+            return "rejected_no_trace"
+        closed_order_seen = True
+
+    for d in deals:
+        if position and getattr(d, "position_id", None) == position:
+            return "filled_closed"
+        if _match(d):
+            return "filled_closed"
+
+    return "filled_closed" if closed_order_seen else "unknown"
+
+
+def _read_unresolved_intents(events_file, cutoff) -> dict[str, dict]:
+    """Reads mt5_order_intent events with no matching result after `cutoff`."""
+    import json
+
+    intents: dict[str, dict] = {}
+    results: set[str] = set()
+    try:
+        text = events_file.read_text(encoding="utf-8", errors="replace")
+    except Exception:
+        return {}
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        try:
+            e = json.loads(line)
+        except Exception:
+            continue
+        ev = e.get("ev")
+        if ev == "mt5_order_intent":
+            iid = e.get("intent_id")
+            if not iid:
+                continue
+            try:
+                ts = datetime.fromisoformat(e.get("utc") or e.get("ts") or "")
+            except Exception:
+                continue
+            if ts.tzinfo is None:
+                ts = ts.replace(tzinfo=timezone.utc)
+            if ts >= cutoff:
+                intents[iid] = e
+        elif ev == "mt5_order_intent_result":
+            iid = e.get("intent_id")
+            if iid:
+                results.add(iid)
+    return {iid: e for iid, e in intents.items() if iid not in results}
+
+
+def reconcile_unresolved_intents(lookback_hours: int = 72,
+                                 events_file=None) -> dict:
+    """Startup check: was an order sent without us recording the result?
+
+    Read-only with respect to MT5. Journals every finding and raises a
+    critical anomaly for intents with no trace at all, so they are never
+    silently retried.
+    """
+    from datetime import timedelta
+    from pathlib import Path
+
+    if events_file is None:
+        events_file = Path(__file__).parent / "data" / "trade_events.jsonl"
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=lookback_hours)
+    unresolved = _read_unresolved_intents(events_file, cutoff)
+    if not unresolved:
+        _emit_event("bot", "startup_recovery_summary", unresolved_intents=0,
+                    statuses={}, ok=True)
+        print("[Recovery] no unresolved order intents. OK.")
+        return {"ok": True, "unresolved": 0, "statuses": {}}
+
+    try:
+        positions = mt5.positions_get() or ()
+        orders = mt5.orders_get() or ()
+        to_dt = datetime.now(timezone.utc) + timedelta(minutes=5)
+        history_orders = mt5.history_orders_get(cutoff, to_dt) or ()
+        deals = mt5.history_deals_get(cutoff, to_dt) or ()
+    except Exception as e:
+        print(f"[Recovery] MT5 query failed, cannot reconcile intents: {e}")
+        _emit_anomaly("bot", "recovery", "critical",
+                      f"cannot reconcile unresolved order intents: {e}",
+                      n_unresolved=len(unresolved))
+        return {"ok": False, "reason": str(e), "unresolved": len(unresolved)}
+
+    statuses: dict[str, int] = {}
+    for intent_id, intent in unresolved.items():
+        status = classify_intent_trace(intent, positions, orders,
+                                       history_orders, deals)
+        statuses[status] = statuses.get(status, 0) + 1
+        _emit_event("bot", "startup_intent_reconciled",
+                    intent_id=intent_id, status=status,
+                    label=intent.get("label"),
+                    action=intent.get("action"),
+                    comment=intent.get("comment"),
+                    volume=intent.get("volume"),
+                    position=intent.get("position"))
+        if status == "unknown":
+            _emit_anomaly(
+                "bot", "recovery", "critical",
+                f"unresolved order intent {intent_id} has no trace in MT5 "
+                f"(comment={intent.get('comment')!r}). Do NOT retry manually "
+                f"before checking the terminal's history.",
+                intent_id=intent_id, comment=intent.get("comment"),
+                volume=intent.get("volume"), action=intent.get("action"))
+
+    _emit_event("bot", "startup_recovery_summary",
+                unresolved_intents=len(unresolved), statuses=statuses,
+                ok="unknown" not in statuses)
+    print(f"[Recovery] reconciled {len(unresolved)} unresolved order intent(s): "
+          f"{statuses}")
+    return {"ok": "unknown" not in statuses, "unresolved": len(unresolved),
+            "statuses": statuses}

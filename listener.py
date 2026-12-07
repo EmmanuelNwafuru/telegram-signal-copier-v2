@@ -2650,8 +2650,24 @@ async def _handle_canal1_standalone(msg, text: str, sig_id: str):
 # A single handler (canal1) receives ALL new messages and Gemini decides the
 # intent. We don't use stickers or structured TP/SL parsing.
 
+def _all_open_signals() -> list:
+    """Open signals across every configured channel, deduplicated.
+
+    Extra channels (beyond canal1/canal2) can only reach the AI pipeline, so
+    account-level actions (SL/TP/close) must see them too.
+    """
+    seen: set[int] = set()
+    out = []
+    for name in config.channel_names():
+        for s in state.open_signals(name):
+            if id(s) not in seen:
+                seen.add(id(s))
+                out.append(s)
+    return out
+
+
 async def _ai_context() -> tuple[str, list]:
-    sigs = state.open_signals("canal1") + state.open_signals("canal2")
+    sigs = _all_open_signals()
     if not sigs:
         return "none", []
     parts = []
@@ -2661,10 +2677,10 @@ async def _ai_context() -> tuple[str, list]:
 
 
 async def _ai_open_position(sig_id: str, action: str, msg, raw_text: str,
-                            cl: dict, positions: str):
+                            cl: dict, positions: str, channel: str = "canal1"):
     direction = "BUY" if action.endswith("BUY") else "SELL"
     adding = action.startswith("ADD_")
-    sigs = state.open_signals("canal1") + state.open_signals("canal2")
+    sigs = _all_open_signals()
     if adding and not sigs:
         adding = False  # defense: ADD with no open signal is treated as OPEN
     label = "ADD" if adding else "OPEN"
@@ -2673,7 +2689,13 @@ async def _ai_open_position(sig_id: str, action: str, msg, raw_text: str,
 
     journal.event(sig_id, "ai_action", action=action, label=label,
                   direction=direction, confidence=conf, reasoning=reason,
-                  dry_run=config.AI_DRY_RUN, positions_before=positions)
+                  dry_run=config.AI_DRY_RUN, positions_before=positions,
+                  channel=channel)
+
+    # Deterministic guards have the final say, even over a confident AI.
+    guard = await _run(executor.entry_guard, direction)
+    journal.event(sig_id, "ai_entry_guard", action=action, channel=channel,
+                  **guard)
 
     # Size from account equity + RISK_PERCENT (capped by MAX_RISK_PERCENT for
     # stacked ADDs). No fixed lot size in AI mode.
@@ -2683,9 +2705,17 @@ async def _ai_open_position(sig_id: str, action: str, msg, raw_text: str,
 
     if config.AI_DRY_RUN:
         lot_text = f"lot={lot}" if lot else "lot=n/a (no MT5 data)"
+        guard_text = ("guard ok" if guard.get("ok")
+                      else f"guard would block: {guard.get('reason')}")
         await notify(f"🤖 AI DRY RUN — would {label} {direction} XAUUSD {lot_text}\n"
+                     f"{guard_text}\n"
                      f"Msg: {(raw_text or '')[:140]}\n"
                      f"Reason: {reason} (conf {conf:.2f})")
+        return
+
+    if not guard.get("ok"):
+        await notify(f"⛔ AI {label} {direction} blocked by risk guard: "
+                     f"{guard.get('reason')}")
         return
 
     if not lot:
@@ -2694,8 +2724,9 @@ async def _ai_open_position(sig_id: str, action: str, msg, raw_text: str,
                      f"Msg: {(raw_text or '')[:140]}")
         return
 
+    comment = f"{config.comment_prefix_for(channel)}_{msg.id}"
     result = await _run(executor.open_market_with_fill, direction, lot,
-                        None, None, f"c1_{msg.id}", config.magic_for("canal1"))
+                        None, None, comment, config.magic_for(channel))
     if not result:
         journal.event(sig_id, "ai_open_failed", action=action, direction=direction)
         await notify(f"❌ AI {label} {direction} failed — MT5 returned no fill. "
@@ -2705,7 +2736,7 @@ async def _ai_open_position(sig_id: str, action: str, msg, raw_text: str,
     ticket, fill = result
     now = datetime.utcnow()
     sig = Signal(
-        channel="canal1",
+        channel=channel,
         message_id=msg.id,
         direction=direction,
         market_ticket=ticket,
@@ -2717,7 +2748,7 @@ async def _ai_open_position(sig_id: str, action: str, msg, raw_text: str,
     state.add(sig)
     journal.begin_trade(
         _sig_id(sig),
-        channel="canal1",
+        channel=channel,
         direction=direction,
         signal_received_utc=now.isoformat(timespec="milliseconds"),
         market_filled_utc=now.isoformat(timespec="milliseconds"),
@@ -2742,7 +2773,7 @@ async def _ai_apply_level(sig_id: str, action: str, price, raw_text: str,
                      f"Msg: {(raw_text or '')[:140]}")
         return
 
-    sigs = state.open_signals("canal1") + state.open_signals("canal2")
+    sigs = _all_open_signals()
     journal.event(sig_id, "ai_action", action=action, price=price,
                   confidence=conf, reasoning=reason,
                   dry_run=config.AI_DRY_RUN, positions_before=positions)
@@ -2782,7 +2813,7 @@ async def _ai_close_partial(sig_id: str, raw_text: str, cl: dict, positions: str
         fraction = config.AI_PARTIAL_DEFAULT_FRACTION
     fraction = max(0.01, min(1.0, fraction))
 
-    sigs = state.open_signals("canal1") + state.open_signals("canal2")
+    sigs = _all_open_signals()
     journal.event(sig_id, "ai_action", action="CLOSE_PARTIAL", fraction=fraction,
                   confidence=conf, reasoning=reason, dry_run=config.AI_DRY_RUN,
                   n_open=len(sigs), positions_before=positions)
@@ -2816,7 +2847,7 @@ async def _ai_close_partial(sig_id: str, raw_text: str, cl: dict, positions: str
 async def _ai_close_all(sig_id: str, raw_text: str, cl: dict, positions: str):
     conf = float(cl.get("confidence") or 0.0)
     reason = cl.get("reasoning") or ""
-    sigs = state.open_signals("canal1") + state.open_signals("canal2")
+    sigs = _all_open_signals()
     journal.event(sig_id, "ai_action", action="CLOSE_ALL", confidence=conf,
                   reasoning=reason, dry_run=config.AI_DRY_RUN,
                   n_open=len(sigs), positions_before=positions)
@@ -2839,7 +2870,7 @@ async def _ai_close_all(sig_id: str, raw_text: str, cl: dict, positions: str):
                  f"Reason: {reason} (conf {conf:.2f})")
 
 
-async def _process_ai_intent(msg, sig_id: str):
+async def _process_ai_intent(msg, sig_id: str, channel: str = "canal1"):
     raw_text = (msg.message or msg.text or "").strip()
     if not raw_text:
         journal.event(sig_id, "msg_dropped", reason="ai_empty_message")
@@ -2856,11 +2887,31 @@ async def _process_ai_intent(msg, sig_id: str):
                   fractions=[a.get("fraction") for a in actions],
                   confidences=[a.get("confidence") for a in actions],
                   reasonings=[a.get("reasoning") for a in actions],
-                  dry_run=config.AI_DRY_RUN)
+                  rejected=[a.get("_rejected") for a in actions
+                            if a.get("_rejected")],
+                  prompt_version=ai_intent.PROMPT_VERSION,
+                  schema_version=ai_intent.SCHEMA_VERSION,
+                  model=config.AI_MODEL,
+                  channel=channel,
+                  dry_run=config.AI_DRY_RUN,
+                  shadow=config.AI_SHADOW_MODE)
+
+    if config.AI_SHADOW_MODE:
+        journal.event(sig_id, "ai_shadow_decision", channel=channel,
+                      actions=[a.get("action") for a in actions],
+                      confidences=[a.get("confidence") for a in actions],
+                      prompt_version=ai_intent.PROMPT_VERSION,
+                      text_preview=(raw_text or "")[:200])
+        return
 
     for cl in actions:
         action = cl.get("action", "INFORMATIONAL")
         conf = float(cl.get("confidence") or 0.0)
+        if cl.get("_rejected"):
+            journal.event(sig_id, "ai_schema_rejected", channel=channel,
+                          reason=cl["_rejected"], action=action,
+                          reasoning=cl.get("reasoning"))
+            continue
         if action == "INFORMATIONAL":
             if cl.get("_gemini_failed"):
                 await notify(f"⚠️ Gemini failed — message left unclassified: "
@@ -2872,7 +2923,8 @@ async def _process_ai_intent(msg, sig_id: str):
             continue
 
         if action in ("OPEN_BUY", "OPEN_SELL", "ADD_BUY", "ADD_SELL"):
-            await _ai_open_position(sig_id, action, msg, raw_text, cl, positions)
+            await _ai_open_position(sig_id, action, msg, raw_text, cl, positions,
+                                    channel=channel)
         elif action in ("SET_SL", "SET_TP"):
             await _ai_apply_level(sig_id, action, cl.get("price"), raw_text,
                                   cl, positions)
@@ -3045,7 +3097,7 @@ async def canal1_edit(event):
     await _process_canal1_edit(event.message)
 
 
-@_on_deleted_message(config.CANAL_1_ID, config.CANAL_2_ID)
+@_on_deleted_message(*(c.chat_id for c in config.CHANNELS if c.enabled))
 async def channel_message_deleted(event):
     """The channel deletes a message we already processed.
 
@@ -3063,15 +3115,14 @@ async def channel_message_deleted(event):
     except Exception:
         chat_id = None
 
-    # Determine the channel by chat_id, falling back to checking both
+    # Determine the channel by chat_id, falling back to checking all
     candidate_channels = []
-    if chat_id == config.CANAL_1_ID:
-        candidate_channels = ["canal1"]
-    elif chat_id == config.CANAL_2_ID:
-        candidate_channels = ["canal2"]
+    spec = config.channel_by_id(chat_id) if chat_id else None
+    if spec:
+        candidate_channels = [spec.name]
     else:
-        # Telethon sometimes doesn't resolve it correctly, so try both
-        candidate_channels = ["canal1", "canal2"]
+        # Telethon sometimes doesn't resolve it correctly, so try every channel
+        candidate_channels = config.channel_names()
 
     for msg_id in (event.deleted_ids or []):
         impact = None
@@ -3749,7 +3800,8 @@ _POLLER_UNSEEN = object()
 _poller_msg_state: dict[tuple, object] = {}  # (channel, msg_id) → edit_date
 
 
-async def _poll_channel(channel_id: int, channel_name: str):
+async def _poll_channel(channel_id: int, channel_name: str,
+                        mode: str = "legacy"):
     """Fetches the latest channel messages and dispatches new ones and edits.
 
     Only dispatches what is genuinely new since the last poll:
@@ -3787,7 +3839,14 @@ async def _poll_channel(channel_id: int, channel_name: str):
             # calls _new_msg_already_seen). That guarantees single-processing
             # without a race against the poller.
             _msg_diag(msg, channel_name, "poll_new")
-            if channel_name == "canal2":
+            if mode == "shadow":
+                journal.event(f"{channel_name}_{msg.id}", "shadow_message",
+                              text_preview=(msg.message or "")[:200],
+                              has_sticker=bool(msg.sticker))
+            elif mode == "ai" and channel_name != "canal1":
+                await _process_ai_intent(msg, f"{channel_name}_{msg.id}",
+                                         channel=channel_name)
+            elif channel_name == "canal2":
                 await _process_canal2_new(msg, label="Channel2_poll")
             else:
                 await _process_canal1_new(msg)
@@ -3795,7 +3854,22 @@ async def _poll_channel(channel_id: int, channel_name: str):
         elif edit_date != prev:
             # Message edited since the last poll
             _poller_msg_state[key] = edit_date
-            if channel_name == "canal2":
+            if mode == "shadow":
+                journal.event(f"{channel_name}_{msg.id}", "shadow_message_edit",
+                              text_preview=(msg.message or "")[:200])
+            elif mode == "ai" and channel_name != "canal1":
+                # A message that already produced an open signal must not be
+                # executed again just because it was edited (that could open a
+                # duplicate position). Journal the edit and move on.
+                existing = state.get(channel_name, msg.id)
+                if existing is not None:
+                    journal.event(f"{channel_name}_{msg.id}", "ai_edit_ignored",
+                                  reason="signal already tracked",
+                                  status=existing.status)
+                else:
+                    await _process_ai_intent(msg, f"{channel_name}_{msg.id}",
+                                             channel=channel_name)
+            elif channel_name == "canal2":
                 _msg_diag(msg, channel_name, "poll_edit")
                 await _process_canal2_edit(msg, label="Channel2_poll")
             # Channel 1 doesn't use edits for signals → no dispatch needed
@@ -3820,16 +3894,14 @@ async def poll_loop():
     # Brief wait so Telethon can finish the session handshake
     await asyncio.sleep(4)
 
-    watched = [
-        (config.CANAL_2_ID, "canal2"),
-        (config.CANAL_1_ID, "canal1"),
-    ]
-    # CANAL_2_ID=0 disables the second channel in AI mode.
-    watched = [(cid, name) for cid, name in watched if cid]
+    # Every configured channel is polled. canal2 comes first historically;
+    # order does not matter because the cycle polls them in parallel.
+    watched = [(c.chat_id, c.name, c.mode) for c in config.CHANNELS if c.enabled]
+    watched.sort(key=lambda item: 0 if item[1] == "canal2" else 1)
 
     # ── Phase 1: initial scan ───────────────────────────────────────────────
     print("[Poller] Initial scan — marking recent messages as seen...")
-    for channel_id, channel_name in watched:
+    for channel_id, channel_name, _mode in watched:
         try:
             msgs = await client.get_messages(channel_id, limit=_POLL_MSG_LIMIT)
             for msg in msgs:
@@ -3845,11 +3917,11 @@ async def poll_loop():
             print(f"[Poller] Error in initial scan {channel_name}: {e}")
 
     print(f"[Poller] Active. Polling every {_POLL_INTERVAL_S}s | "
-          f"channels: {[c for _, c in watched]} | limit={_POLL_MSG_LIMIT}")
+          f"channels: {[c for _, c, _ in watched]} | limit={_POLL_MSG_LIMIT}")
     journal.event("bot", "poller_started",
                   interval_s=_POLL_INTERVAL_S,
                   msg_limit=_POLL_MSG_LIMIT,
-                  channels=[c for _, c in watched])
+                  channels=[c for _, c, _ in watched])
 
     # ── Phase 2: active polling ─────────────────────────────────────────────
     # Both channels are polled IN PARALLEL with asyncio.gather. This removes
@@ -3860,8 +3932,8 @@ async def poll_loop():
     while True:
         await asyncio.sleep(_POLL_INTERVAL_S)
         await asyncio.gather(*[
-            _poll_channel(channel_id, channel_name)
-            for channel_id, channel_name in watched
+            _poll_channel(channel_id, channel_name, mode)
+            for channel_id, channel_name, mode in watched
         ])
 
         # Periodic cleanup of internal state (every 7200 polls ≈ 1 hour)
