@@ -101,7 +101,16 @@ def _emit_anomaly(sig_id: str, category: str, severity: str,
 
 
 def init() -> bool:
-    if not mt5.initialize():
+    # Pin the terminal when several MT5 instances are open: the Python package
+    # otherwise attaches to whichever terminal it finds, which could be a
+    # different account's terminal on the same machine.
+    term_path = getattr(config, "MT5_TERMINAL_PATH", "")
+    if term_path:
+        ok = mt5.initialize(path=term_path)
+        print(f"[MT5] initialize(path={term_path}) -> {ok}")
+    else:
+        ok = mt5.initialize()
+    if not ok:
         print(f"[MT5] initialize() failed: {mt5.last_error()}")
         return False
     # By default use the account already logged in in the open terminal. Calling

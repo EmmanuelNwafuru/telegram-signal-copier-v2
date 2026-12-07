@@ -116,6 +116,43 @@ class TestUnresolvedIntentReading:
             tmp_path / "nope.jsonl", datetime.now(timezone.utc)) == {}
 
 
+class TestInitTerminalPath:
+    def test_init_pins_terminal_path(self, monkeypatch):
+        seen = {}
+        acc = SimpleNamespace(login=123, server="S", name="N", balance=1.0,
+                              currency="USD")
+        monkeypatch.setattr(config, "MT5_TERMINAL_PATH",
+                            r"C:\MT5\terminal64.exe", raising=False)
+        monkeypatch.setattr(config, "MT5_LOGIN", 123, raising=False)
+        monkeypatch.setenv("MT5_SKIP_LOGIN", "1")
+        monkeypatch.setattr(executor.mt5, "initialize",
+                            lambda **kw: seen.update(kw) or True, raising=False)
+        monkeypatch.setattr(executor.mt5, "account_info",
+                            lambda: acc, raising=False)
+        monkeypatch.setattr(executor.mt5, "symbol_select",
+                            lambda s, e: True, raising=False)
+
+        assert executor.init() is True
+        assert seen["path"] == r"C:\MT5\terminal64.exe"
+
+    def test_init_without_path_uses_default(self, monkeypatch):
+        seen = {}
+        acc = SimpleNamespace(login=123, server="S", name="N", balance=1.0,
+                              currency="USD")
+        monkeypatch.setattr(config, "MT5_TERMINAL_PATH", "", raising=False)
+        monkeypatch.setattr(config, "MT5_LOGIN", 123, raising=False)
+        monkeypatch.setenv("MT5_SKIP_LOGIN", "1")
+        monkeypatch.setattr(executor.mt5, "initialize",
+                            lambda **kw: seen.update(kw) or True, raising=False)
+        monkeypatch.setattr(executor.mt5, "account_info",
+                            lambda: acc, raising=False)
+        monkeypatch.setattr(executor.mt5, "symbol_select",
+                            lambda s, e: True, raising=False)
+
+        assert executor.init() is True
+        assert seen == {}
+
+
 class TestEntryGuard:
     def _patch_ok(self, monkeypatch, positions=None):
         tick = SimpleNamespace(bid=3600.0, ask=3600.2)

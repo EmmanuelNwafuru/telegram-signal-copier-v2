@@ -60,6 +60,10 @@ MT5_SERVER   = _require("MT5_SERVER")
 # contract is XAUUSD-ECNc (min 0.01 lot, live tick). Override via .env if the
 # broker uses a different name.
 MT5_SYMBOL   = os.getenv("MT5_SYMBOL", "XAUUSD-ECNc")
+# Path to the terminal executable. IMPORTANT when more than one MT5 terminal is
+# open on the machine: without it the Python package may attach to the wrong
+# one. Empty = the package's default behavior.
+MT5_TERMINAL_PATH = os.getenv("MT5_TERMINAL_PATH", "").strip()
 
 # ─── Risk-based sizing (AI/PipCommander mode) ────────────────────────────────
 # LOT_SIZE below is legacy-only: AI trades are sized from account equity.
