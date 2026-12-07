@@ -21,6 +21,9 @@ def _float(key: str, default: float) -> float:
 TELEGRAM_API_ID   = _int("TELEGRAM_API_ID")
 TELEGRAM_API_HASH = _require("TELEGRAM_API_HASH")
 TELEGRAM_PHONE    = _require("TELEGRAM_PHONE")
+# Session file base name (without .session). A second, temporary instance must
+# use its OWN copy so it never fights the persistent instance over one file.
+TELEGRAM_SESSION_NAME = os.getenv("TELEGRAM_SESSION_NAME", "signal_session")
 
 CANAL_1_ID = _int("CANAL_1_ID")
 CANAL_2_ID = _int("CANAL_2_ID")
@@ -77,8 +80,12 @@ AI_PARTIAL_DEFAULT_FRACTION = _float("AI_PARTIAL_DEFAULT_FRACTION", 0.5)
 # Magic numbers separated by channel. Lets the bot tell, when modifying/
 # closing, which trade came from which channel, and never touch the other channel's
 # trades (nor manual trades, which have a different magic).
-MT5_MAGIC_CANAL1 = 20260421
-MT5_MAGIC_CANAL2 = 20260422
+# Base magic for this deployment. A second bot instance trading the SAME MT5
+# account must use a different base so positions never get attributed to the
+# wrong instance (e.g. MT5_MAGIC_BASE=20269900 for a temporary test instance).
+MT5_MAGIC_BASE   = int(os.getenv("MT5_MAGIC_BASE", "20260421"))
+MT5_MAGIC_CANAL1 = MT5_MAGIC_BASE
+MT5_MAGIC_CANAL2 = MT5_MAGIC_BASE + 1
 MT5_MAGIC = MT5_MAGIC_CANAL2  # compatibility alias (old code)
 
 
@@ -151,7 +158,8 @@ def _build_channels() -> list[ChannelSpec]:
         elif name == "canal2":
             magic, prefix = MT5_MAGIC_CANAL2, "c2"
         else:
-            magic, prefix = 20260430 + extra_count, f"c{3 + extra_count}"
+            magic = MT5_MAGIC_BASE + 9 + extra_count
+            prefix = f"c{3 + extra_count}"
             extra_count += 1
         specs.append(ChannelSpec(name=name, chat_id=chat_id, mode=mode,
                                  magic=magic, prefix=prefix))

@@ -173,7 +173,7 @@ async def _finalize_signal(signal: Signal, closed_by: str, notes: str = ""):
     except Exception as e:
         print(f"[Journal] _finalize_signal error: {e}")
 
-client = TelegramClient("signal_session", config.TELEGRAM_API_ID, config.TELEGRAM_API_HASH)
+client = TelegramClient(config.TELEGRAM_SESSION_NAME, config.TELEGRAM_API_ID, config.TELEGRAM_API_HASH)
 
 
 # ─── Conditional handler registration ───────────────────────────────────────

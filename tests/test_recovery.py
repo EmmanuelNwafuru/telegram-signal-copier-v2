@@ -1,5 +1,6 @@
 """Startup recovery: unresolved order intents and deterministic entry guards."""
 import json
+import os
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -8,6 +9,7 @@ import pytest
 
 import config
 import executor
+import instance_lock
 
 MAGIC = config.MT5_MAGIC_CANAL1
 
@@ -114,6 +116,34 @@ class TestUnresolvedIntentReading:
     def test_missing_file_is_empty(self, tmp_path):
         assert executor._read_unresolved_intents(
             tmp_path / "nope.jsonl", datetime.now(timezone.utc)) == {}
+
+
+class TestInstanceLock:
+    def test_pid_alive_for_self(self):
+        assert instance_lock.pid_alive(os.getpid()) is True
+
+    def test_pid_alive_for_bogus_pid(self):
+        assert instance_lock.pid_alive(999999999) is False
+
+    def test_acquire_and_release(self, tmp_path):
+        lock = tmp_path / "bot.lock"
+        assert instance_lock.acquire(lock) == lock
+        assert lock.exists()
+        instance_lock.release(lock)
+        assert not lock.exists()
+
+    def test_live_other_instance_is_refused(self, tmp_path, monkeypatch):
+        lock = tmp_path / "bot.lock"
+        lock.write_text("424242", encoding="utf-8")
+        monkeypatch.setattr(instance_lock, "pid_alive", lambda pid: pid == 424242)
+        assert instance_lock.acquire(lock) is None
+
+    def test_stale_lock_is_replaced(self, tmp_path, monkeypatch):
+        lock = tmp_path / "bot.lock"
+        lock.write_text("424242", encoding="utf-8")
+        monkeypatch.setattr(instance_lock, "pid_alive", lambda pid: False)
+        assert instance_lock.acquire(lock) == lock
+        assert lock.read_text(encoding="utf-8") == str(os.getpid())
 
 
 class TestInitTerminalPath:

@@ -43,6 +43,7 @@ builtins.print = _timestamped_print
 
 import config
 import executor
+import instance_lock
 import journal
 from listener import client, poll_loop
 
@@ -840,6 +841,14 @@ async def main():
     print("  Telegram Signal Copier")
     print("=" * 60)
 
+    # One process per data directory: two instances sharing the journal and
+    # ledger can corrupt data and duplicate orders.
+    _lock_path = instance_lock.acquire(Path(__file__).parent / "data" / "bot.lock")
+    if _lock_path is None:
+        print("[Lock] Another bot instance is already running for this data "
+              "directory. Exiting.")
+        return
+
     # Session marker — code version running this startup.
     # Reconcile matches each trade with the session_started whose window
     # covers it → every ledger row carries its `bot_version`.
@@ -918,6 +927,7 @@ async def main():
         journal.event("bot", "session_closed",
                       ended_utc=datetime.utcnow().isoformat(timespec="seconds"))
         executor.shutdown()
+        instance_lock.release(_lock_path)
         print("\nBot stopped.")
 
 
